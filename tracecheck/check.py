@@ -10,7 +10,7 @@ from . import __version__
 from .fingerprint import recording_fingerprint
 from .meanings import Ambiguous, Contradiction, Meanings, Missing, Unknown
 from .operations import NEEDS, OPERATIONS, Context, Data
-from .statistics import PAIRED, UNPAIRED, summarize
+from .statistics import NESTED, PAIRED, TESTS, UNPAIRED, nested, summarize
 
 MAX_INTERPRETATIONS = 64
 CLAIM_KEYS = {"trace", "panel", "dataset", "use", "where", "groups", "pick", "axes", "missing", "steps",
@@ -107,8 +107,13 @@ def _form(claim):
         if (options or {}).get("over") == "recording" and (name not in ("mean", "median") or step is not claim["steps"][-1]):
             problems.append("averaging over recordings has to be a mean or median, and the last step")
     test = claim["compare"].get("test")
-    if test and test not in {**PAIRED, **UNPAIRED}:
+    if test and test not in TESTS:
         problems.append(f"unknown test: {test}")
+    if test in NESTED:
+        problems += [f"the claim does not state: compare.{key}" for key in ("within", "repetitions")
+                     if key not in claim["compare"]]
+    if claim.get("missing", "skip") != "skip":
+        problems.append(f"unknown treatment of missing values: {claim['missing']}")
     if test and len(claim["groups"]) != 2:
         problems.append("a test needs two groups")
     if "unit" not in claim["compare"]:
@@ -127,7 +132,7 @@ class _Run:
 
     def __init__(self, claim, loader, meanings):
         self.claim, self.loader, self.meanings = claim, loader, meanings
-        self.differences, self.recordings = [], {}
+        self.differences, self.recordings, self.members = [], {}, {}
 
     def go(self):
         self._needs()
@@ -137,8 +142,15 @@ class _Run:
         self.differences = self._differences(groups)
         reasons, unclear = self._words(groups)
         values = {name: self._units(name, observations) for name, observations in groups.items()}
-        self._statistics_rules(values)
-        computed = summarize(values, self.claim["compare"].get("test"))
+        test = self.claim["compare"].get("test")
+        if test in NESTED:
+            values = self._nest(groups, values)
+            computed = nested(values, test, self.claim["compare"]["repetitions"])
+            # from here on, a unit is a cluster (e.g., an animal) with the mean of its values
+            values = {g: {c: computed[f"value.{g}.{c}"] for c in clusters} for g, clusters in values.items()}
+        else:
+            self._statistics_rules(values)
+            computed = summarize(values, test)
         comparison, wrong, unknown = self._compare(computed)
         reasons += wrong + self._states(values, computed)
         unclear += unknown
@@ -229,6 +241,10 @@ class _Run:
         values, labels = self._read(variable, observation)
         values = values.astype(float)
         axes = list(m.plain("variables", variable, "axes"))
+        for axis, size in zip(axes, values.shape):
+            if m.has("axes", axis, "size") and m.get("axes", axis, "size") != size:
+                raise Contradiction(f"{variable} should have {m.get('axes', axis, 'size')} values along {axis}, "
+                                    f"but has {size} in {observation}")
         for axis, wanted in self.claim.get("axes", {}).items():
             if axis not in axes:
                 raise Unknown(f"{variable} has no axis {axis}")
@@ -250,7 +266,7 @@ class _Run:
             labels[axis] = [labels[axis][i] for i in chosen]
         zero = m.get("variables", variable, "zero_level") if m.has("variables", variable, "zero_level") else None
         return Data(values, axes, labels, m.get("variables", variable, "unit"), zero,
-                    list(m.get("variables", variable, "history")))
+                    list(m.get("variables", variable, "history")), skip_missing="missing" in self.claim)
 
     def _test_meanings(self, groups):
         """Test the meanings on the values, before anything is computed (K4)."""
@@ -265,10 +281,11 @@ class _Run:
                     raise Missing(f"variables.{variable}.missing (there are missing values in {observation})")
                 if not m.get("variables", variable, "missing"):
                     raise Contradiction(f"{variable} is stated to have no missing values, but {observation} has some")
-                raise Unknown(f"{observation} has missing values, and no operation for them is defined yet")
+                if "missing" not in self.claim:
+                    raise Unknown(f"{observation} has missing values, and the claim does not state how they are treated")
             for rule in about.get("expect", []):
                 self._expect(rule, data, f"{variable} of {observation}")
-            centers.append(np.median(data.values))
+            centers.append(np.nanmedian(data.values))
             self._test_time(observation, data)
         # A ratio to a baseline lies around 1, and a relative change around 0.
         if m.has("variables", variable, "zero_level") and m.get("variables", variable, "unit") == "1":
@@ -280,7 +297,7 @@ class _Run:
     @staticmethod
     def _expect(rule, data, where):
         """A property that the values must have, e.g. {statistic: median, over: time, is: 1, within: 0.01}."""
-        functions = {"median": np.median, "mean": np.mean, "min": np.min, "max": np.max}
+        functions = {"median": np.nanmedian, "mean": np.nanmean, "min": np.nanmin, "max": np.nanmax}
         x = functions[rule["statistic"]](data.values, axis=data.axis(rule["over"]) if rule.get("over") else None)
         far = np.abs(x - rule["is"]) > rule["within"]
         if np.any(far):
@@ -297,7 +314,7 @@ class _Run:
         if stamps and self.loader.has(stamps, observation):
             unit = m.get("variables", stamps, "unit")
             if unit == "samples":  # sample numbers of another recording, whose rate has to be stated
-                per_second = m.get("variables", stamps, "samples_per_s")
+                per_second = m.get_for(observation, "variables", stamps, "samples_per_s")
             elif unit in ("s", "ms"):
                 per_second = {"s": 1, "ms": 1000}[unit]
             else:
@@ -391,8 +408,10 @@ class _Run:
                 data = OPERATIONS[name](data, context, **options)
             if data.values.ndim == 0:
                 key = observation if unit == "recording" else m.observation(observation, unit)
+                self.members[observation] = [str(key)]
                 collected.setdefault(str(key), []).append(float(data.values))
             elif data.axes == [unit]:
+                self.members[observation] = [str(label) for label in data.labels[unit]]
                 for i, value in enumerate(data.values):
                     collected.setdefault(str(data.labels[unit][i]), []).append(float(value))
             else:
@@ -405,8 +424,42 @@ class _Run:
         function = np.median if across and "median" in across[0] else np.mean
         return {key: float(function(values)) for key, values in collected.items()}
 
+    def _nest(self, groups, values):
+        """Sort the units into the clusters that contain them, e.g. cells into animals."""
+        test, within = self.claim["compare"]["test"], self.claim["compare"]["within"]
+        independent = self.meanings.get("design", "independent_unit")
+        out, owners = {}, {}
+        for group, observations in groups.items():
+            out[group] = {}
+            for o in observations:
+                cluster = str(self.meanings.observation(o, within))
+                owner = str(self.meanings.observation(o, independent))
+                owners.setdefault(group, {}).setdefault(owner, set()).add(cluster)
+                for unit in self.members[o]:
+                    if any(unit in units for c, units in out[group].items() if c != cluster):
+                        raise Contradiction(f"{unit} belongs to more than one {within}")
+                    out[group].setdefault(cluster, {})[unit] = values[group][unit]
+            several = [owner for owner, clusters in owners[group].items() if len(clusters) > 1]
+            if within != independent and several:
+                raise Contradiction(f"the test treats every {within} as independent, but {several[0]} has several, "
+                                    f"and the independent unit is stated to be the {independent}")
+            if len(out[group]) < 2:
+                raise Contradiction(f"a test needs at least two {within}s in each group")
+        first, second = out.values()
+        if test == "paired hierarchical bootstrap":
+            if {c: set(u) for c, u in first.items()} != {c: set(u) for c, u in second.items()}:
+                raise Contradiction("a paired test needs the same units in both groups")
+        else:
+            both = set.intersection(*(set(o) for o in owners.values()))
+            if both:
+                raise Contradiction(f"an unpaired test needs different {independent}s in the two groups. "
+                                    f"In both of them: {', '.join(sorted(both))}")
+        return out
+
     def _independent(self):
         unit, independent = self.claim["compare"]["unit"], self.meanings.get("design", "independent_unit")
+        if self.claim["compare"].get("test") in NESTED:
+            return  # checked in _nest
         if self.claim["compare"].get("test") and unit != independent:
             raise Contradiction(f"the test treats every {unit} as independent, "
                                 f"but the independent unit is stated to be the {independent}")

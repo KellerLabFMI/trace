@@ -33,7 +33,7 @@ Version 0.2, draft, 2026-12-31. Nothing here is final. "Must" marks a requiremen
 
 **D5. Conditions.** For every observation it is stated which condition it belongs to. A condition must not be implied by the order of recordings or by a file name.
 
-**D6. Time.** Where time matters, the unit and the zero point are stated. If times are sample numbers, the sampling rate they refer to is stated as well.
+**D6. Time.** Where time matters, the unit and the zero point are stated. If times are sample numbers, the sampling rate they refer to is stated as well, for every recording if it can differ.
 
 **D7. Gaps.** Missing values are marked as missing. Excluded observations are listed with the reason.
 
@@ -83,7 +83,9 @@ A claim states, for one panel of a figure:
 
 **C3.** The tolerance is set before the comparison.
 
-**C4.** Where chance is involved (e.g., a bootstrap), the claim states the number of repetitions, and the tolerance accounts for it.
+**C4.** Where chance is involved (e.g., a bootstrap), the claim states the number of repetitions, and the tolerance accounts for it. The checker always draws the same random numbers.
+
+**C5.** If there are missing values, the claim states how they are treated (`missing: skip` leaves them out of averages).
 
 A made-up example:
 
@@ -177,4 +179,4 @@ A check should run every time a result is recorded for others to rely on, not on
 1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
 2. Can one claim use several datasets?
 3. How is an image or an example trace checked, where there is no single number to compare?
-4. Which operations belong to the core? The first version has select, pick, keep, filter, align, subtract and divide by a baseline, mean, median, correlate, Fisher z, and five tests. Among those still missing are the treatment of missing values, bootstrap and other tests for nested data, and comparisons of more than two groups.
+4. Which operations belong to the core? The first version has select, pick, keep, filter, align, subtract and divide by a baseline, mean, median, correlate, Fisher z, five tests, and a hierarchical bootstrap for nested data (e.g., cells in animals). Among those still missing are filters and correlations of data with missing values, tests for every time point of a trace, and comparisons of more than two groups.

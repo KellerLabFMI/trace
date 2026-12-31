@@ -63,6 +63,13 @@ class Meanings:
             raise Missing(path)
         return self._value(path, node, node.get("source"), node.get("confirmed_by"))
 
+    def get_for(self, observation, *keys):
+        """Like get, but the meaning can refer to a property that is stated for every observation."""
+        node = self.plain(*keys)
+        if isinstance(node, dict) and "property" in node:
+            return self.observation(observation, node["property"])
+        return self.get(*keys)
+
     def observation(self, name, prop):
         """A property of an observation. Source and confirmation are stated once per property."""
         path = f"observations.{name}.{prop}"

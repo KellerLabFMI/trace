@@ -25,6 +25,6 @@ The example uses made-up data. `examples/made_up.py` shows what a loader provide
 
 ## Status
 
-First version of the checker, for trials. It covers comparisons of two groups with one value per unit (e.g., per animal). It does not know how to treat missing values or nested data yet, and then answers "cannot tell".
+First version of the checker, for trials. It covers comparisons of two groups, with one value per unit (e.g., per animal) or with nested data (e.g., cells in animals, tested with a hierarchical bootstrap). What it does not know (e.g., more than two groups, or a test for every time point), it answers with "cannot tell".
 
 `python -m tests.known_errors` introduces 15 errors into the example, one at a time. All of them are found, including 10 that leave every number of the figure correct. The checker was written with these errors in mind, so this does not show how many errors it finds in real figures.

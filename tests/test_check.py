@@ -131,3 +131,16 @@ def test_time_stamps_as_sample_numbers():
     assert report["answer"] == "cannot tell" and "variables.stamps.samples_per_s" in report["reasons"][0]
     assert run(change_meanings=with_rate(1000))["answer"] == "consistent"
     assert run(change_meanings=with_rate(10000))["answer"] == "inconsistent"
+
+
+def test_a_rate_can_be_stated_for_every_recording():
+    def change(description, without=()):
+        description["variables"]["stamps"]["unit"]["value"] = "samples"
+        description["variables"]["stamps"]["samples_per_s"] = {"property": "aux rate"}
+        description["properties"]["aux rate"] = {"source": "test"}
+        for name, about in description["observations"].items():
+            if name not in without:
+                about["aux rate"] = 1000
+    assert run(change_meanings=change)["answer"] == "consistent"
+    report = run(change_meanings=lambda d: change(d, without=["rec-4-drug"]))
+    assert report["answer"] == "cannot tell" and "rec-4-drug.aux rate" in report["reasons"][0]

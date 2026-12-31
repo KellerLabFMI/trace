@@ -22,6 +22,7 @@ class Data:
     zero_level: float | None
     history: list = field(default_factory=list)
     start_s: float = 0.0  # time of the first sample
+    skip_missing: bool = False  # whether the claim says that missing values are left out of averages
 
     def axis(self, name):
         if name not in self.axes:
@@ -38,6 +39,22 @@ class Context:
     @property
     def rate(self):
         return float(self.meanings.get("axes", "time", "rate_hz"))
+
+
+def _complete(data, operation):
+    if np.isnan(data.values).any():
+        raise Unknown(f"{operation} is not defined for data with missing values")
+
+
+def _mean(values, data, function=np.mean, **options):
+    """Average that leaves out missing values, if the claim says so."""
+    if not np.isnan(values).any():
+        return function(values, **options)
+    if not data.skip_missing:
+        raise Unknown("there are missing values, and the claim does not state how they are treated")
+    if np.isnan(values).all(axis=options["axis"]).any():
+        raise Contradiction("an average has no values at all, because all of them are missing")
+    return {np.mean: np.nanmean, np.median: np.nanmedian}[function](values, **options)
 
 
 def _nearest(x):
@@ -74,6 +91,7 @@ def band_pass(data, context, band_hz, order=4, zero_phase=True, mirror_s=0):
     zero_phase filters forward and backward, so the effective order doubles. mirror_s adds
     this many seconds, mirrored, at both ends before filtering, and removes them afterwards.
     """
+    _complete(data, "filter")
     axis, rate = data.axis("time"), context.rate
     low, high = band_hz
     if low is not None and high is not None:
@@ -122,7 +140,7 @@ def align(data, context, to, window_s):
 
 def _baseline(data, context, window_s):
     x = _cut(data, context, window_s).values if window_s else data.values
-    return x.mean(axis=data.axis("time"), keepdims=True)
+    return _mean(x, data, axis=data.axis("time"), keepdims=True)
 
 
 def subtract_baseline(data, context, window_s=None):
@@ -148,7 +166,7 @@ def _average(function):
         if window_s is not None:
             data = _cut(data, context, window_s)
         for name in [over] if isinstance(over, str) else over:
-            data = replace(data, values=function(data.values, axis=data.axis(name)),
+            data = replace(data, values=_mean(data.values, data, function, axis=data.axis(name)),
                            axes=[a for a in data.axes if a != name],
                            labels={k: v for k, v in data.labels.items() if k != name})
         return data
@@ -159,6 +177,7 @@ def correlate(data, context, between, over="time"):
     """Pearson correlation for every pair along one axis. Adds the axis "pair"."""
     if between == over or set(data.axes) != {between, over}:
         raise Unknown(f"correlate needs data with the axes {between} and {over} only, not {data.axes}")
+    _complete(data, "correlate")
     x = data.values if data.axis(between) == 0 else data.values.T
     if len(x) < 2:
         raise Contradiction(f"there is only one {between}, so there are no pairs")
