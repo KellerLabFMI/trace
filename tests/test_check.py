@@ -133,6 +133,16 @@ def test_time_stamps_as_sample_numbers():
     assert run(change_meanings=with_rate(10000))["answer"] == "inconsistent"
 
 
+def test_time_stamps_that_go_backward_are_listed():
+    def change(loader):
+        loader.data["rec-4-drug"]["stamps"] = loader.data["rec-4-drug"]["stamps"].copy()
+        loader.data["rec-4-drug"]["stamps"][50] = 0
+    assert run()["remarks"] == []
+    report = run(change_data=change)
+    assert report["answer"] == "consistent"
+    assert report["remarks"] == ["the time stamps of rec-4-drug do not increase in 1 places"]
+
+
 def test_a_rate_can_be_stated_for_every_recording():
     def change(description, without=()):
         description["variables"]["stamps"]["unit"]["value"] = "samples"

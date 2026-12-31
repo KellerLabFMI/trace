@@ -149,7 +149,7 @@ A restriction to a part of the data (e.g., only some cells) has to be named in t
 | Inconsistent | the result does not follow under any interpretation that the stated meanings allow, or a stated meaning or a label is contradicted |
 | Cannot tell | a meaning is missing, it allows several interpretations that lead to different answers, or an operation is not known. The answer names what is missing |
 
-**K8. Report.** Every check produces a report with the answer, the identifier, version, and fingerprint of the dataset, the versions of checker and loader, all meanings relied on, which of these are unconfirmed, and every property that differs between the conditions.
+**K8. Report.** Every check produces a report with the answer, the identifier, version, and fingerprint of the dataset, the versions of checker and loader, all meanings relied on, which of these are unconfirmed, every property that differs between the conditions, and remarks on the data that do not change the answer (e.g., time stamps that go backward).
 
 **K9. Known errors as tests.** The checker is run regularly on a collection of known errors, both real ones and ones introduced on purpose. The fraction it finds is published with each version.
 

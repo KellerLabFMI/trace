@@ -60,7 +60,7 @@ def check(claim, loader):
         except Unknown as error:
             outcome = {"answer": "cannot tell", "reasons": [str(error)]}
         results.append({"assumes": choice, **outcome, "used": run.meanings.used, "differences": run.differences,
-                        "recordings": run.recordings})
+                        "remarks": run.remarks, "recordings": run.recordings})
 
     answers = {r["answer"] for r in results}
     if len(answers) == 1:
@@ -77,6 +77,7 @@ def check(claim, loader):
     report["meanings"] = used
     report["unconfirmed"] = sorted(path for path, m in used.items() if not m["confirmed_by"])
     report["differences"] = best["differences"]
+    report["remarks"] = best["remarks"]
     report["comparison"] = best.get("comparison", [])
     report["computed"] = best.get("computed", {})
     report["recordings"] = {o: recording_fingerprint(loader, o, best["recordings"]["variables"])
@@ -132,6 +133,7 @@ class _Run:
 
     def __init__(self, claim, loader, meanings):
         self.claim, self.loader, self.meanings = claim, loader, meanings
+        self.remarks = []  # listed for the reader, they don't change the answer
         self.differences, self.recordings, self.members = [], {}, {}
 
     def go(self):
@@ -334,6 +336,9 @@ class _Run:
             times = self._read(stamps, observation)[0].astype(float) / per_second
             if len(times) != size:
                 raise Contradiction(f"{observation} has {size} samples, but {len(times)} time stamps")
+            back = int(np.sum(np.diff(times) <= 0))
+            if back:
+                self.remarks.append(f"the time stamps of {observation} do not increase in {back} places")
             found = 1 / np.median(np.diff(times))  # the median, because recordings can have gaps
             if abs(found / rate - 1) > 0.01:
                 raise Contradiction(f"the rate is stated as {rate:g} samples/s, "

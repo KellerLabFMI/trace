@@ -21,6 +21,8 @@ def as_text(report):
         lines += ["", "Number, in the figure, from the data"]
         lines += [f"  {r['number']}: {r['stated']:g}, {r['computed']:.5g}{'' if r['agrees'] else '  <- differs'}"
                   for r in report["comparison"]]
+    if report.get("remarks"):
+        lines += ["", "Remarks"] + [f"  {remark}" for remark in report["remarks"]]
     if report.get("differences"):
         lines += ["", "What else differs between the groups"]
         for d in report["differences"]:
