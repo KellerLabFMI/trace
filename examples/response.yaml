@@ -1,0 +1,28 @@
+# A made-up claim: the response to a stimulus is larger in treated animals.
+trace: 0.2
+panel: 2B
+dataset: {id: example-0001, version: 1}
+use: activity
+groups:
+  control: {condition: control}
+  treated: {condition: drug}
+steps:
+  - align: {to: stimulus, window_s: [-1, 2]}
+  - subtract_baseline: {window_s: [-1, 0]}
+  - mean: {over: [time], window_s: [0, 1]}
+  - mean: {over: [trial, cell]}
+compare: {unit: animal, test: paired t}
+text: >
+  Mean activity (F/F0, change from baseline) of all cells in the first second after stimulus onset,
+  in control and treated animals.
+labels:
+  activity: variables.activity
+  F/F0: variables.activity
+  cells: axes.cell
+  stimulus onset: variables.stimulus
+  control: conditions.control
+  treated: conditions.drug
+states: {greater: treated, than: control, in_every_unit: true, p_below: 0.001}
+result: {mean.control: 0.251, mean.treated: 0.491, change: 0.241, n.control: 6, n.treated: 6}
+tolerance: {absolute: 0.002}
+written_by: {name: made-up person, saw_code: false}

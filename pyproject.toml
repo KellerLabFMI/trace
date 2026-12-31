@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tracecheck"
+version = "0.1.0"
+description = "Checks whether a figure follows from the data and their stated meanings"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "pyyaml"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+tracecheck = "tracecheck.cli:main"
+
+[tool.setuptools]
+packages = ["tracecheck"]

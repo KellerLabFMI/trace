@@ -2,7 +2,7 @@
 
 Trace stands for Typed Raw-data And Claim Equivalence.
 
-Version 0.1, draft, 2026-12-31. Nothing here is final. "Must" marks a requirement, "should" a recommendation.
+Version 0.2, draft, 2026-12-31. Nothing here is final. "Must" marks a requirement, "should" a recommendation.
 
 ## 1. Terms
 
@@ -61,9 +61,9 @@ The loader is the only part that knows how a lab stores its data. It must answer
 
 **L4. The loader only reads.** It must not change the dataset.
 
-**L5. The loader is tested.** Trace will provide a set of tests that every loader has to pass. The report of a check names the loader and its version.
+**L5. The loader is tested.** Every loader has to pass the tests that come with Trace (`test_loader`). They cannot show L1, so the loader has to be read for that. The report of a check names the loader and its version.
 
-The fingerprint is calculated from the values as they are loaded, and not from the bytes of the file. It thus remains the same when the file format changes.
+The fingerprint is calculated from the values as they are loaded, and not from the bytes of the file. The exact rule is stated in `tracecheck/fingerprint.py` and does not change. It thus remains the same when the file format changes.
 
 ## 4. The claim
 
@@ -88,25 +88,36 @@ A claim states, for one panel of a figure:
 A made-up example:
 
 ```yaml
+trace: 0.2
 panel: 2B
-dataset: {id: example-0001, version: 3}
-select:
-  variable: activity
-  where: {condition: [control, treated]}
+dataset: {id: example-0001, version: 1}
+use: activity
+groups:
+  control: {condition: control}
+  treated: {condition: drug}
 steps:
-  - align: {to: stimulus onset, window_s: [-1, 1]}
-  - subtract: {mean_of_window_s: [-1, 0]}
-  - mean: {over: time, window_s: [0, 1]}
-  - mean: {over: [trial, cell], within: animal}
-compare:
-  unit: animal
-  test: unpaired t
-  groups: [control, treated]
-text: figure_2B_legend.txt
-result: figure_2B.csv
-tolerance: {relative: 0.001}
-written_by: {name: person or program, saw_code: false}
+  - align: {to: stimulus, window_s: [-1, 2]}
+  - subtract_baseline: {window_s: [-1, 0]}
+  - mean: {over: [time], window_s: [0, 1]}
+  - mean: {over: [trial, cell]}
+compare: {unit: animal, test: paired t}
+text: >
+  Mean activity (F/F0, change from baseline) of all cells in the first second after stimulus onset,
+  in control and treated animals.
+labels:
+  activity: variables.activity
+  F/F0: variables.activity
+  cells: axes.cell
+  stimulus onset: variables.stimulus
+  control: conditions.control
+  treated: conditions.drug
+states: {greater: treated, than: control, in_every_unit: true, p_below: 0.001}
+result: {mean.control: 0.251, mean.treated: 0.491, change: 0.241, n.control: 6, n.treated: 6}
+tolerance: {absolute: 0.002}
+written_by: {name: made-up person, saw_code: false}
 ```
+
+This claim and its data are in the folder `examples`. `labels` traces the words of the text to meanings (K5), `states` repeats what the text concludes, and `result` can contain `n`, `mean`, `median`, `sem`, `value`, and `change` for groups and units, as well as `statistic` and `p`.
 
 ## 5. The checker
 
@@ -124,7 +135,9 @@ These rules are part of the checker itself. Trace takes the idea of a small trus
 
 **K5. Words and conditions.** The checker traces every label, condition, and term in the panel and its legend to a meaning. It also compares all recorded properties between the conditions, and lists those that differ other than the intended one.
 
-**K6. No help from the result.** The checker must not use the result to choose between interpretations.
+A restriction to a part of the data (e.g., only some cells) has to be named in the text as well.
+
+**K6. No help from the result.** The checker must not use the result to choose between interpretations. Where a meaning allows several values, it computes the claim for each of them.
 
 **K7. Answers.**
 
@@ -164,4 +177,4 @@ A check should run every time a result is recorded for others to rely on, not on
 1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
 2. Can one claim use several datasets?
 3. How is an image or an example trace checked, where there is no single number to compare?
-4. Which operations belong to the core? The first trials will show which ones are needed.
+4. Which operations belong to the core? The first version has select, pick, keep, filter, align, subtract and divide by a baseline, mean, median, correlate, Fisher z, and five tests. Among those still missing are the treatment of missing values, bootstrap and other tests for nested data, and comparisons of more than two groups.

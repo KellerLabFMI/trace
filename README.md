@@ -12,4 +12,17 @@ The name describes the check. *Typed* means that every value comes with a stated
 
 Trace does not prescribe a file format, a programming language, or a folder structure. Each lab writes a loader for its own data. What the data have to provide is described in [SPEC.md](SPEC.md).
 
-Status: draft of the specification. There is no checker yet.
+## Try it
+
+```
+pip install .
+tracecheck examples/response.yaml --loader examples.made_up:load
+```
+
+The example uses made-up data. `examples/made_up.py` shows what a loader provides, and `examples/response.yaml` is a claim. Without a claim, `tracecheck` tests the loader.
+
+## Status
+
+First version of the checker, for trials. It covers comparisons of two groups with one value per unit (e.g., per animal). It does not know how to treat missing values or nested data yet, and then answers "cannot tell".
+
+`python -m tests.known_errors` introduces 15 errors into the example, one at a time. All of them are found, including 10 that leave every number of the figure correct. The checker was written with these errors in mind, so this does not show how many errors it finds in real figures.
