@@ -254,6 +254,8 @@ def correlate(data, context, between, over="time", across=None):
         if len(sides) != 2 or sides[0] == sides[1]:
             raise Unknown("across needs one property with two different values")
         context.meanings.get("axes", between, "members_meaning")
+        if not any(context.meanings.plain("axes", between, "members", name, prop) for name in names):
+            raise Missing(f"{prop} of the {between}s (axes.{between}.members.*.{prop})")
         found = np.array([str(context.meanings.plain("axes", between, "members", name, prop)) for name in names])
         a, b = (found == str(side) for side in sides)
         wanted = (a[first] & b[second]) | (b[first] & a[second])

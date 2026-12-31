@@ -3,7 +3,7 @@ import pytest
 from scipy import stats
 
 from tracecheck.fingerprint import value_digest
-from tracecheck.meanings import Contradiction, Meanings, Unknown
+from tracecheck.meanings import Contradiction, Missing, Meanings, Unknown
 from tracecheck.operations import OPERATIONS, Context, Data
 from tracecheck.statistics import summarize
 
@@ -125,3 +125,5 @@ def test_correlate_across_two_parts():
     assert y.values == pytest.approx(np.corrcoef(x)[:2, 2:].ravel())
     with pytest.raises(Contradiction):
         OPERATIONS["correlate"](data(x), _resting(None), between="cell", across={"side": ["left", "middle"]})
+    with pytest.raises(Missing):  # nothing states which cells belong to which layer
+        OPERATIONS["correlate"](data(x), _resting(None), between="cell", across={"layer": ["2", "5"]})
