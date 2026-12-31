@@ -137,10 +137,31 @@ def test_time_stamps_that_go_backward_are_listed():
     def change(loader):
         loader.data["rec-4-drug"]["stamps"] = loader.data["rec-4-drug"]["stamps"].copy()
         loader.data["rec-4-drug"]["stamps"][50] = 0
-    assert run()["remarks"] == []
     report = run(change_data=change)
     assert report["answer"] == "consistent"
-    assert report["remarks"] == ["the time stamps of rec-4-drug do not increase in 1 places"]
+    assert "the time stamps of rec-4-drug do not increase in 1 places" in report["remarks"]
+    assert not any("time stamps" in remark for remark in run()["remarks"])
+
+
+def test_words_are_found_without_a_list_of_misreadings():
+    def without_misreadings(description):
+        for part in ("variables", "conditions"):
+            for about in description[part].values():
+                about.pop("misreadings", None)
+
+    def add(claim):
+        claim["text"] = claim["text"].replace("all cells", "all somatosensory cells")
+    report = run(change_claim=add, change_meanings=without_misreadings)
+    assert report["answer"] == "consistent"
+    remark, = [r for r in report["remarks"] if "without a label" in r]
+    assert "somatosensory" in remark and "stimulus" not in remark
+
+    def add_label(claim):
+        add(claim)
+        claim["labels"]["somatosensory"] = "axes.cell"
+    report = run(change_claim=add_label, change_meanings=without_misreadings)
+    assert report["answer"] == "cannot tell"
+    assert "'somatosensory' is not among the stated names of axes.cell" in report["reasons"]
 
 
 def test_a_rate_can_be_stated_for_every_recording():
