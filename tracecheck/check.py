@@ -7,6 +7,7 @@ import numpy as np
 
 from . import __version__
 from .fingerprint import recording_fingerprint
+from .core import join
 from .library import Context, Library, as_data
 from .meanings import Ambiguous, Contradiction, Meanings, Missing, Unknown
 from .statistics import NESTED, PAIRED, TESTS, UNPAIRED, nested, summarize
@@ -39,7 +40,7 @@ def check(claim, loader, library=None):
     if problems:
         return finish("cannot tell", problems)
     report["definitions"] = {n: library.definitions[n].state() for n in sorted(
-        set().union(*(library.uses(next(iter(step))) for step in claim["steps"])))}
+        set().union(*(library.uses(next(iter(step))) for step in claim["steps"] if "join" not in step)))}
     for key in ("id", "version"):
         if str(claim["dataset"].get(key)) != str(identity.get(key)):
             return finish("inconsistent", [f"the claim is about {key} {claim['dataset'].get(key)}, "
@@ -102,6 +103,11 @@ def _form(claim, library):
             problems.append(f"a step has to name one definition: {step}")
             continue
         (name, options), = step.items()
+        if name == "join":
+            if set(options or {}) != {"over", "per"} or options["over"] != "recording" or not isinstance(
+                    options["per"], list) or claim["compare"].get("unit") == "recording":
+                problems.append("join has the form {over: recording, per: [properties]}, and needs a larger unit")
+            continue
         if name not in library.definitions:
             problems.append(f"unknown definition: {name}")
             continue
@@ -175,12 +181,14 @@ class _Run:
         needed.append(("design", "independent_unit"))
         for step in self.claim["steps"]:
             (name, options), = step.items()
+            if name == "join":
+                continue
             needed += self.library.needs(name, options or {})
         missing = [".".join(path) for path in dict.fromkeys(needed) if not self.meanings.has(*path)]
         if missing:
             raise Missing(", ".join(missing))
         for path in needed:
-            if path[-1] != "axes":
+            if path[-1] != "axes" and "property" not in self.meanings.plain(*path):
                 self.meanings.get(*path)
 
     def _matches(self, observation, wanted):
@@ -425,16 +433,26 @@ class _Run:
     def _units(self, group, observations):
         """One value per unit of the statistics."""
         unit, m = self.claim["compare"]["unit"], self.meanings
-        collected = {}
-        for observation in observations:
-            data = self._load(observation)
-            context = Context(m, lambda variable, o=observation: self._read(variable, o))
-            for step in self.claim["steps"]:
-                (name, options), = step.items()
-                options = dict(options or {})
-                if options.get("over") == "recording":
-                    continue  # done below, when all recordings have been computed
-                data = self.library.apply(name, context, data, **options)
+        steps, collected = [next(iter(step.items())) for step in self.claim["steps"]], {}
+        joined = next((i for i, (name, _) in enumerate(steps) if name == "join"), None)
+
+        def compute(data, observation, steps):
+            context = Context(m, lambda variable: self._read(variable, observation), observation)
+            for name, options in steps:
+                if (options or {}).get("over") != "recording":  # done below, when all recordings have been computed
+                    data = self.library.apply(name, context, data, **(options or {}))
+            return data
+
+        if joined is None:
+            pieces = ((o, compute(self._load(o), o, steps)) for o in observations)
+        else:
+            together = {}
+            for o in observations:
+                key = tuple(m.observation(o, prop) for prop in (unit, *steps[joined][1]["per"]))
+                together.setdefault(key, []).append(o)
+            pieces = ((own[0], compute(join([compute(self._load(o), o, steps[:joined]) for o in own], "time"),
+                                       None, steps[joined + 1:])) for own in together.values())
+        for observation, data in pieces:
             if data.values.ndim == 0:
                 key = observation if unit == "recording" else m.observation(observation, unit)
                 self.members[observation] = [str(key)]

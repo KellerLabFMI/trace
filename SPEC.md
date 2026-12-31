@@ -73,7 +73,7 @@ A claim states, for one panel of a figure:
 
 1. the dataset, with identifier and version,
 2. the observations used, selected by condition and not by position,
-3. the steps, in order,
+3. the steps, in order, and whether several recordings of a unit are averaged after these steps or joined before one of them,
 4. the unit of statistics (e.g., the animal) and the test,
 5. the text of the panel and its legend,
 6. the result, as numbers, and

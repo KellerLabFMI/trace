@@ -64,6 +64,16 @@ subtract_baseline:
         return mark(x - mean(x, "time", window_s), "subtract baseline", zero_level=0)
   examples:
     - {given: {x: {axes: [time], values: [1, 3, 5, 7], rate_hz: 1}, window_s: [0, 2]}, gives: [-1, 1, 3, 5]}
+divide_by_median:
+  version: 1
+  says: The values are divided by their median over time.
+  formula: |
+    def divide_by_median(x, again=False):
+        require(again or not has(x, "divide"), "the values are already divided by a baseline")
+        require(not has(x, "subtract baseline"), "dividing by a median needs values that are proportional to the signal")
+        return mark(x / median(x, "time"), "divide by median", zero_level=1)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 2, 6], rate_hz: 1}}, gives: [0.5, 1, 3]}
 divide_by_baseline:
   version: 1
   says: The values are divided by their mean over time, or over a window in time.

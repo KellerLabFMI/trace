@@ -140,11 +140,12 @@ def _made_up(about):
 class Context:
     """What a definition may ask for besides its arguments."""
 
-    def __init__(self, meanings, read):
-        self.meanings, self.values = meanings, read
+    def __init__(self, meanings, read, observation=None):
+        self.meanings, self.values, self.observation = meanings, read, observation
 
     def stated(self, *path):
-        return self.meanings.get(*path)
+        """A meaning, which can refer to a property that is stated for every observation."""
+        return self.meanings.get_for(self.observation, *path)
 
     def label(self, x, over, prop):
         """A stated property of every member of an axis."""

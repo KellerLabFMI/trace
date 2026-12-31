@@ -325,6 +325,18 @@ def pick(x, over, index):
                    axes=x.axes[:axis] + index.axes + x.axes[axis + 1:], about={**rest, **index.about})
 
 
+def join(pieces, over):
+    """Data put end to end along an axis, e.g. the recordings of one animal. The times do not go on across the ends."""
+    first, axis = pieces[0], pieces[0].axis(over)
+    for x in pieces[1:]:
+        if x.axes != first.axes or x.unit != first.unit or any(
+                not x.about[n].same(first.about[n]) for n in x.axes if n != over):
+            raise Contradiction(f"only data with the same unit, axes, and labels can be joined along {over}")
+    values = np.concatenate([x.values for x in pieces], axis=axis)
+    return replace(first, values=values, about={**first.about, over: Axis(values.shape[axis])},
+                   history=list(dict.fromkeys(h for x in pieces for h in x.history)) + ["join"])
+
+
 def rename(x, old, new):
     """The same values with another name for an axis, e.g. to compare every region with every other region."""
     x.axis(old)
