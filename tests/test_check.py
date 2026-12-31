@@ -144,3 +144,16 @@ def test_a_rate_can_be_stated_for_every_recording():
     assert run(change_meanings=change)["answer"] == "consistent"
     report = run(change_meanings=lambda d: change(d, without=["rec-4-drug"]))
     assert report["answer"] == "cannot tell" and "rec-4-drug.aux rate" in report["reasons"][0]
+
+
+@pytest.mark.parametrize("samples, rate, answer", [(1200, None, "consistent"), (60000, None, "inconsistent"),
+                                                   (60000, 1000, "consistent"), (60000, 500, "inconsistent")])
+def test_traces_share_one_rate_unless_they_state_their_own(samples, rate, answer):
+    def change(description):
+        own = {"rate_hz": {"value": rate, "source": "test"}} if rate else None
+        description["axes"]["time"]["shared_by"] = {"EEG": own}
+
+    def add(loader):
+        read = loader.read
+        loader.read = lambda v, o: (np.zeros(samples), {}) if v == "EEG" else read(v, o)
+    assert run(change_meanings=change, change_data=add)["answer"] == answer

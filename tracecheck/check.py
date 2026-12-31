@@ -310,6 +310,18 @@ class _Run:
         if "time" not in data.axes or not m.has("axes", "time", "rate_hz"):
             return
         rate, size = m.get("axes", "time", "rate_hz"), data.values.shape[data.axis("time")]
+        # Traces that share the time axis have one value per sample, unless they state their own rate.
+        for trace, own in m.plain("axes", "time", "shared_by", default={}).items():
+            if self.loader.has(trace, observation):
+                length = self._read(trace, observation)[0].size
+                if own:
+                    own_rate = m.get("axes", "time", "shared_by", trace, "rate_hz")
+                    if abs(length / own_rate - size / rate) > 1 / min(rate, own_rate):
+                        raise Contradiction(f"{trace} of {observation} lasts {length / own_rate:g} s at its stated "
+                                            f"{own_rate:g} samples/s, but {self.claim['use']} lasts {size / rate:g} s")
+                elif length != size:
+                    raise Contradiction(f"{trace} of {observation} has {length} samples, but {self.claim['use']} "
+                                        f"has {size}, and no rate of its own is stated")
         stamps = m.plain("axes", "time", "stamps")
         if stamps and self.loader.has(stamps, observation):
             unit = m.get("variables", stamps, "unit")
