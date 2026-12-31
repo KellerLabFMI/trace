@@ -33,7 +33,7 @@ Version 0.2, draft, 2026-12-31. Nothing here is final. "Must" marks a requiremen
 
 **D5. Conditions.** For every observation it is stated which condition it belongs to. A condition must not be implied by the order of recordings or by a file name.
 
-**D6. Time.** Where time matters, the unit and the zero point are stated.
+**D6. Time.** Where time matters, the unit and the zero point are stated. If times are sample numbers, the sampling rate they refer to is stated as well.
 
 **D7. Gaps.** Missing values are marked as missing. Excluded observations are listed with the reason.
 

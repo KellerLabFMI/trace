@@ -116,3 +116,18 @@ def test_command_line(tmp_path, capsys):
     assert "CONSISTENT" in capsys.readouterr().out
     assert json.loads(out.read_text())["answer"] == "consistent"
     assert cli.main(arguments) == 0
+
+
+def test_time_stamps_as_sample_numbers():
+    def samples(description):
+        description["variables"]["stamps"]["unit"]["value"] = "samples"
+
+    def with_rate(rate):
+        def change(description):
+            samples(description)
+            description["variables"]["stamps"]["samples_per_s"] = {"value": rate, "source": "test"}
+        return change
+    report = run(change_meanings=samples)
+    assert report["answer"] == "cannot tell" and "variables.stamps.samples_per_s" in report["reasons"][0]
+    assert run(change_meanings=with_rate(1000))["answer"] == "consistent"
+    assert run(change_meanings=with_rate(10000))["answer"] == "inconsistent"

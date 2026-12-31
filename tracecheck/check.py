@@ -296,9 +296,13 @@ class _Run:
         stamps = m.plain("axes", "time", "stamps")
         if stamps and self.loader.has(stamps, observation):
             unit = m.get("variables", stamps, "unit")
-            if unit not in ("s", "ms"):
-                raise Missing(f"variables.{stamps}.unit has to be s or ms")
-            times = self._read(stamps, observation)[0].astype(float) / (1000 if unit == "ms" else 1)
+            if unit == "samples":  # sample numbers of another recording, whose rate has to be stated
+                per_second = m.get("variables", stamps, "samples_per_s")
+            elif unit in ("s", "ms"):
+                per_second = {"s": 1, "ms": 1000}[unit]
+            else:
+                raise Unknown(f"the unit of {stamps} is {unit}, but has to be s, ms, or samples")
+            times = self._read(stamps, observation)[0].astype(float) / per_second
             if len(times) != size:
                 raise Contradiction(f"{observation} has {size} samples, but {len(times)} time stamps")
             found = 1 / np.median(np.diff(times))  # the median, because recordings can have gaps
