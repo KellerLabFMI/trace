@@ -6,7 +6,7 @@ An operation gets the data of one recording and returns new data. It must not kn
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from scipy.signal import butter, sosfilt, sosfiltfilt
+from scipy.signal import butter, ellip, ellipord, sosfilt, sosfiltfilt
 
 from .meanings import Contradiction, Missing, Unknown
 
@@ -46,6 +46,11 @@ def _complete(data, operation):
         raise Unknown(f"{operation} is not defined for data with missing values")
 
 
+def _continuous(data, operation):
+    if "while" in data.history:
+        raise Contradiction(f"{operation} needs continuous time, but parts of the recording were left out before")
+
+
 def _mean(values, data, function=np.mean, **options):
     """Average that leaves out missing values, if the claim says so."""
     if not np.isnan(values).any():
@@ -74,6 +79,7 @@ def _window(data, context, window_s):
 
 def _cut(data, context, window_s):
     window, axis = _window(data, context, window_s), data.axis("time")
+    _continuous(data, "a window in time")
     index = [slice(None)] * data.values.ndim
     index[axis] = window
     return replace(data, values=data.values[tuple(index)], start_s=data.start_s + window.start / context.rate)
@@ -82,16 +88,46 @@ def _cut(data, context, window_s):
 def keep(data, context, time_s):
     """Keep the samples of a time window."""
     context.meanings.get("axes", "time", "zero")
-    return _cut(data, context, time_s)
+    cut = _cut(data, context, time_s)
+    return replace(cut, history=cut.history + ["keep"])
 
 
-def band_pass(data, context, band_hz, order=4, zero_phase=True, mirror_s=0):
-    """Butterworth filter, as second-order sections.
+def during(data, context, state):
+    """Keep the samples during a state (e.g., quiet rest). What the state is belongs to the meanings.
 
-    zero_phase filters forward and backward, so the effective order doubles. mirror_s adds
-    this many seconds, mirrored, at both ends before filtering, and removes them afterwards.
+    A state is defined by a trace that shares the time axis: the samples at which its absolute value is at
+    most `absolute_at_most`, without those closer than `margin_s` to a sample at which it is larger.
+    """
+    about, axis = ("states", state), data.axis("time")
+    trace, unit = (context.meanings.get(*about, key) for key in ("trace", "unit"))
+    limit, margin = (float(context.meanings.get(*about, key)) for key in ("absolute_at_most", "margin_s"))
+    stated = context.meanings.get("variables", trace, "unit")
+    if stated != unit:
+        raise Contradiction(f"{state} is defined in {unit}, but the unit of {trace} is {stated}")
+    if any(h in data.history for h in ("keep", "align", "while")):
+        raise Unknown("while has to come before keep and align, and can be used once")
+    values = np.asarray(context.read(trace)[0], float).ravel()
+    if values.size != data.values.shape[axis]:
+        raise Contradiction(f"{trace} has {values.size} samples, but the data have {data.values.shape[axis]}")
+    outside = ~(np.abs(values) <= limit)  # missing values are outside, too
+    reach = _nearest(margin * context.rate)
+    if reach:
+        outside = np.convolve(outside, np.ones(2 * reach + 1), mode="same") > 0.5
+    if outside.all():
+        raise Contradiction(f"there is no {state} in a recording")
+    return replace(data, values=np.compress(~outside, data.values, axis=axis), history=data.history + ["while"])
+
+
+def band_pass(data, context, band_hz, order=None, zero_phase=True, mirror_s=0, design="butterworth",
+              stop_hz=None, ripple_db=None, attenuation_db=None):
+    """Butterworth filter (of order 4 by default) or elliptic filter, as second-order sections.
+
+    The elliptic filter has the lowest order that keeps the band within ripple_db and lowers everything
+    beyond stop_hz by attenuation_db. zero_phase filters forward and backward, so both effects double.
+    mirror_s adds this many seconds, mirrored, at both ends before filtering, and removes them afterwards.
     """
     _complete(data, "filter")
+    _continuous(data, "a filter")
     axis, rate = data.axis("time"), context.rate
     low, high = band_hz
     if low is not None and high is not None:
@@ -102,11 +138,19 @@ def band_pass(data, context, band_hz, order=4, zero_phase=True, mirror_s=0):
         kind, edge = "lowpass", high
     if np.max(edge) >= rate / 2:
         raise Contradiction(f"a filter up to {np.max(edge):g} Hz needs more than the stated {rate:g} samples/s")
+    elliptic = (stop_hz, ripple_db, attenuation_db)
+    if design == "butterworth" and elliptic == (None, None, None):
+        sos = butter(order or 4, edge, btype=kind, fs=rate, output="sos")
+    elif design == "elliptic" and order is None and None not in elliptic:
+        lowest, natural = ellipord(edge, stop_hz, ripple_db, attenuation_db, fs=rate)
+        sos = ellip(lowest, ripple_db, attenuation_db, natural, btype=kind, fs=rate, output="sos")
+    else:
+        raise Unknown("a filter is either butterworth, with an order, or elliptic, with stop_hz, ripple_db, "
+                      "and attenuation_db")
     x = np.moveaxis(data.values, axis, -1)
     pad = min(_nearest(mirror_s * rate), x.shape[-1] - 1)
     if pad:
         x = np.concatenate([x[..., pad:0:-1], x, x[..., -2:-pad - 2:-1]], axis=-1)
-    sos = butter(order, edge, btype=kind, fs=rate, output="sos")
     y = (sosfiltfilt if zero_phase else sosfilt)(sos, x, axis=-1)
     y = y[..., pad:y.shape[-1] - pad] if pad else y
     return replace(data, values=np.moveaxis(y, -1, axis), history=data.history + ["filter"],
@@ -115,6 +159,7 @@ def band_pass(data, context, band_hz, order=4, zero_phase=True, mirror_s=0):
 
 def align(data, context, to, window_s):
     """Cut a window around every event. Adds the axis "trial"; time 0 becomes the event."""
+    _continuous(data, "align")
     axis, rate = data.axis("time"), context.rate
     if context.meanings.get("variables", to, "unit") != "s":
         raise Contradiction(f"the times of {to} are not stated in seconds")
@@ -135,7 +180,8 @@ def align(data, context, to, window_s):
         raise Contradiction(f"there are no events in {to}")
     axes = [a for a in data.axes if a != "time"]
     return replace(data, values=np.stack(trials), axes=["trial", *axes, "time"],
-                   labels={**data.labels, "trial": names}, start_s=before / rate)
+                   labels={**data.labels, "trial": names}, start_s=before / rate,
+                   history=data.history + ["align"])
 
 
 def _baseline(data, context, window_s):
@@ -173,8 +219,23 @@ def _average(function):
     return average
 
 
-def correlate(data, context, between, over="time"):
-    """Pearson correlation for every pair along one axis. Adds the axis "pair"."""
+def variance(data, context, over="time"):
+    """Variance along one axis (divided by n - 1)."""
+    _complete(data, "variance")
+    axis = data.axis(over)
+    if data.values.shape[axis] < 2:
+        raise Contradiction(f"the variance over {over} needs at least two values")
+    unit = data.unit if data.unit == "1" else f"({data.unit})^2"
+    return replace(data, values=data.values.var(axis=axis, ddof=1), axes=[a for a in data.axes if a != over],
+                   labels={k: v for k, v in data.labels.items() if k != over}, unit=unit, zero_level=0.0,
+                   history=data.history + ["variance"])
+
+
+def correlate(data, context, between, over="time", across=None):
+    """Pearson correlation for every pair along one axis. Adds the axis "pair".
+
+    across, e.g. {domain: [A, B]}, keeps the pairs with one member in A and the other in B.
+    """
     if between == over or set(data.axes) != {between, over}:
         raise Unknown(f"correlate needs data with the axes {between} and {over} only, not {data.axes}")
     _complete(data, "correlate")
@@ -188,6 +249,17 @@ def correlate(data, context, between, over="time"):
     x = x / size
     first, second = np.triu_indices(len(x), 1)
     names = data.labels[between]
+    if across:
+        (prop, sides), = across.items()
+        if len(sides) != 2 or sides[0] == sides[1]:
+            raise Unknown("across needs one property with two different values")
+        context.meanings.get("axes", between, "members_meaning")
+        found = np.array([str(context.meanings.plain("axes", between, "members", name, prop)) for name in names])
+        a, b = (found == str(side) for side in sides)
+        wanted = (a[first] & b[second]) | (b[first] & a[second])
+        if not wanted.any():
+            raise Contradiction(f"there are no pairs of {between}s with {prop} {sides[0]} and {sides[1]}")
+        first, second = first[wanted], second[wanted]
     return Data((x @ x.T)[first, second], ["pair"], {"pair": _Pairs(names, first, second)}, "1", 0.0,
                 data.history + ["correlate"])
 
@@ -214,12 +286,14 @@ def fisher_z(data, context):
 
 OPERATIONS = {
     "keep": keep,
+    "while": during,
     "filter": band_pass,
     "align": align,
     "subtract_baseline": subtract_baseline,
     "divide_by_baseline": divide_by_baseline,
     "mean": _average(np.mean),
     "median": _average(np.median),
+    "variance": variance,
     "correlate": correlate,
     "fisher_z": fisher_z,
 }
@@ -227,6 +301,7 @@ OPERATIONS = {
 # meanings that an operation cannot do without, to name all missing ones at once
 NEEDS = {
     "keep": [("axes", "time", "rate_hz"), ("axes", "time", "zero")],
+    "while": [("axes", "time", "rate_hz")],
     "filter": [("axes", "time", "rate_hz")],
     "align": [("axes", "time", "rate_hz")],
 }

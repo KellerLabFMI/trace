@@ -33,6 +33,8 @@ Version 0.2, draft, 2026-12-31. Nothing here is final. "Must" marks a requiremen
 
 **D5. Conditions.** For every observation it is stated which condition it belongs to. A condition must not be implied by the order of recordings or by a file name.
 
+**D5a. States.** Where only part of a recording is used because of what happened during it (e.g., quiet rest), it is stated how this state is defined: from which trace, with which limit and unit, and with which margin.
+
 **D6. Time.** Where time matters, the unit and the zero point are stated. If times are sample numbers, the sampling rate they refer to is stated as well, for every recording if it can differ. Variables that share a time axis have the same rate and length, unless one of them states its own rate.
 
 **D7. Gaps.** Missing values are marked as missing. Excluded observations are listed with the reason.
@@ -125,7 +127,7 @@ This claim and its data are in the folder `examples`. `labels` traces the words 
 
 The checker is one fixed program. It does not change from figure to figure.
 
-**K1. Small core.** The core contains a small number of basic operations: select, align to an event, arithmetic, filter, average, correlate, and a few statistical tests. Each has a written definition and tests with known answers.
+**K1. Small core.** The core contains a small number of basic operations: select, keep a state, align to an event, arithmetic, filter, average, variance, correlate, and a few statistical tests. Each has a written definition and tests with known answers.
 
 **K2. Definitions on top.** Everything else (e.g., a particular normalization) is defined in terms of the core operations. The library of definitions can grow without a change to the core.
 
@@ -179,4 +181,4 @@ A check should run every time a result is recorded for others to rely on, not on
 1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
 2. Can one claim use several datasets?
 3. How is an image or an example trace checked, where there is no single number to compare?
-4. Which operations belong to the core? The first version has select, pick, keep, filter, align, subtract and divide by a baseline, mean, median, correlate, Fisher z, five tests, and a hierarchical bootstrap for nested data (e.g., cells in animals). Among those still missing are filters and correlations of data with missing values, tests for every time point of a trace, and comparisons of more than two groups.
+4. Which operations belong to the core? The first version has select, pick, keep, while (a state), filter, align, subtract and divide by a baseline, mean, median, variance, correlate, Fisher z, five tests, and a hierarchical bootstrap for nested data (e.g., cells in animals). Among those still missing are filters and correlations of data with missing values, tests for every time point of a trace, and comparisons of more than two groups.

@@ -188,3 +188,36 @@ def test_traces_share_one_rate_unless_they_state_their_own(samples, rate, answer
         read = loader.read
         loader.read = lambda v, o: (np.zeros(samples), {}) if v == "EEG" else read(v, o)
     assert run(change_meanings=change, change_data=add)["answer"] == answer
+
+
+def test_a_state_has_to_be_defined_and_named_in_the_text():
+    """"At rest" is not something the values can tell: its definition is a meaning (D5)."""
+    def only_at_rest(claim):
+        claim["steps"] = [{"while": {"state": "rest"}}, {"variance": {"over": "time"}}, {"mean": {"over": "cell"}}]
+        claim["text"] += " Only rest."
+        claim["labels"]["rest"] = "states.rest"
+        claim["result"], claim["states"] = {"n.treated": 6}, {}
+
+    def define(description):
+        about = {"trace": "running", "unit": "cm/s", "absolute_at_most": 1, "margin_s": 0}
+        description["states"] = {"rest": {**{k: {"value": v, "source": "test"} for k, v in about.items()},
+                                          "names": ["rest"]}}
+        description["variables"]["running"] = {"axes": ["time"], "unit": {"value": "cm/s", "source": "test"}}
+
+    def add_running(loader):
+        read, has = loader.read, loader.has
+        loader.has = lambda variable, o: variable == "running" or has(variable, o)
+        loader.read = lambda variable, o: ((np.arange(int(60 * RATE)) % 3, {}) if variable == "running"
+                                           else read(variable, o))
+
+    report = run(only_at_rest)
+    assert report["answer"] == "cannot tell" and "states.rest.absolute_at_most" in report["reasons"][0]
+    report = run(only_at_rest, define, add_running)
+    assert report["answer"] == "consistent", report["reasons"]
+    assert "states.rest.margin_s" in report["unconfirmed"]
+
+    def unnamed(claim):
+        only_at_rest(claim)
+        del claim["labels"]["rest"]
+    report = run(unnamed, define, add_running)
+    assert report["answer"] == "cannot tell" and "states.rest" in report["reasons"][0]

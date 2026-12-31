@@ -3,7 +3,7 @@ import pytest
 from scipy import stats
 
 from tracecheck.fingerprint import value_digest
-from tracecheck.meanings import Contradiction, Meanings
+from tracecheck.meanings import Contradiction, Meanings, Unknown
 from tracecheck.operations import OPERATIONS, Context, Data
 from tracecheck.statistics import summarize
 
@@ -76,3 +76,52 @@ def test_fingerprint_depends_on_values_only():
     # fixed for all time: a change of this number changes every fingerprint ever recorded
     assert value_digest([[1, 2], [3, 4]]) == "ddba208af875d2d4bd83ae71eab295d4cfdeafc640f0b7fbfefcd8b428b9a819"
     assert value_digest(["a", "ä"]) == value_digest(np.array(["a", "ä"], dtype=object))
+
+
+def _resting(running, at_most=0.5, margin_s=0.1, unit="cm/s"):
+    def meaning(value):
+        return {"value": value, "source": "test"}
+    description = {
+        "axes": {"time": {"rate_hz": meaning(RATE), "zero": meaning("start")},
+                 "cell": {"members_meaning": meaning("side"), "members": {f"c{i}": {"side": "left" if i < 2 else "right"}
+                                                                           for i in range(5)}}},
+        "variables": {"running": {"axes": ["time"], "unit": meaning("cm/s")}},
+        "states": {"rest": {"trace": meaning("running"), "unit": meaning(unit),
+                            "absolute_at_most": meaning(at_most), "margin_s": meaning(margin_s)}}}
+    return Context(Meanings(description), lambda name: (running, {}))
+
+
+def test_while_keeps_a_state_with_its_margin():
+    running = np.zeros(TIME.size)
+    running[1000:1100], running[3000] = -5, np.nan
+    y = OPERATIONS["while"](data(TIME), _resting(running), state="rest")
+    kept = np.setdiff1d(np.arange(TIME.size), np.r_[990:1110, 2990:3011])
+    assert y.values[0] == pytest.approx(TIME[kept])
+    assert OPERATIONS["variance"](y, CONTEXT).values[0] == pytest.approx(np.var(TIME[kept], ddof=1))
+    for name, options in (("filter", {"band_hz": [1, 3]}), ("keep", {"time_s": [0, 1]})):
+        with pytest.raises(Contradiction):  # time is no longer continuous
+            apply(name, y, **options)
+    with pytest.raises(Contradiction):
+        OPERATIONS["while"](data(TIME), _resting(running, unit="m/s"), state="rest")
+    with pytest.raises(Contradiction):
+        OPERATIONS["while"](data(TIME), _resting(running + 9), state="rest")
+    with pytest.raises(Unknown):
+        OPERATIONS["while"](apply("keep", data(TIME), time_s=[1, 60]), _resting(running[100:]), state="rest")
+
+
+def test_elliptic_filter():
+    options = {"design": "elliptic", "band_hz": [2, 8], "stop_hz": [1.7, 14.3], "ripple_db": 0.1, "attenuation_db": 60}
+    slow, inside, fast = (np.sin(2 * np.pi * f * TIME) for f in (1.5, 5.0, 20.0))
+    y = apply("filter", data(slow + inside + fast), **options).values[0]
+    assert np.abs(y - inside)[1500:-1500].max() < 0.03
+    for wrong in ({"order": 4}, {"stop_hz": None}, {"design": "butterworth"}):
+        with pytest.raises(Unknown):
+            apply("filter", data(slow), **{**options, **wrong})
+
+
+def test_correlate_across_two_parts():
+    x = np.random.default_rng(1).normal(size=(5, 400))
+    y = OPERATIONS["correlate"](data(x), _resting(None), between="cell", across={"side": ["left", "right"]})
+    assert y.values == pytest.approx(np.corrcoef(x)[:2, 2:].ravel())
+    with pytest.raises(Contradiction):
+        OPERATIONS["correlate"](data(x), _resting(None), between="cell", across={"side": ["left", "middle"]})

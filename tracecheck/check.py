@@ -172,6 +172,9 @@ class _Run:
         needed.append(("design", "independent_unit"))
         for step in self.claim["steps"]:
             needed += NEEDS.get(next(iter(step)), [])
+            if "while" in step:
+                needed += [("states", step["while"]["state"], key)
+                           for key in ("trace", "unit", "absolute_at_most", "margin_s")]
         missing = [".".join(path) for path in dict.fromkeys(needed) if not self.meanings.has(*path)]
         if missing:
             raise Missing(", ".join(missing))
@@ -390,11 +393,14 @@ class _Run:
         conditions = {m.observation(o, "condition") for names in groups.values() for o in names
                       if any("condition" in w for w in self.claim["groups"].values())}
         needed = [f"conditions.{c}" for c in sorted(conditions)] + [f"variables.{self.claim['use']}"]
+        needed += [f"states.{step['while']['state']}" for step in self.claim["steps"] if "while" in step]
         unclear += [f"no word of the text is traced to {target}" for target in needed
                     if target not in labels.values()]
         # every restriction to a part of the data has to be named as well
         parts = [(f"axes.{axis}", wanted) for axis, wanted in self.claim.get("axes", {}).items()]
         parts += [(f"properties.{prop}", {prop: value}) for prop, value in self.claim.get("where", {}).items()]
+        parts += [(f"axes.{step['correlate']['between']}", step["correlate"]["across"]) for step in self.claim["steps"]
+                  if (step.get("correlate") or {}).get("across")]
         for place, wanted in parts:
             for prop, value in wanted.items():
                 for one in value if isinstance(value, list) else [value]:
