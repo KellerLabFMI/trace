@@ -301,7 +301,7 @@ class _Run:
             times = self._read(stamps, observation)[0].astype(float) / (1000 if unit == "ms" else 1)
             if len(times) != size:
                 raise Contradiction(f"{observation} has {size} samples, but {len(times)} time stamps")
-            found = (size - 1) / (times[-1] - times[0])
+            found = 1 / np.median(np.diff(times))  # the median, because recordings can have gaps
             if abs(found / rate - 1) > 0.01:
                 raise Contradiction(f"the rate is stated as {rate:g} samples/s, "
                                     f"but the time stamps of {observation} give {found:.4g}")

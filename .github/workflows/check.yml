@@ -8,11 +8,20 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: mamba-org/setup-micromamba@v2
         with:
-          python-version: "3.12"
+          environment-name: trace
+          create-args: python=3.12 numpy scipy pyyaml pytest pip
+          condarc: |
+            channels:
+              - conda-forge
+            channel_priority: strict
       - run: python tools/check_internal.py
-      - run: python -m pip install -e .[test] && python -m pytest -q
+      - run: pip install --no-deps -e .
+      - run: python -m pytest -q
       - run: python -m tests.known_errors

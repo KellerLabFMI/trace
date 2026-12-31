@@ -15,7 +15,9 @@ Trace does not prescribe a file format, a programming language, or a folder stru
 ## Try it
 
 ```
-pip install .
+conda create -n trace --override-channels -c conda-forge python numpy scipy pyyaml pytest pip
+conda activate trace
+pip install --no-deps -e .
 tracecheck examples/response.yaml --loader examples.made_up:load
 ```
 
