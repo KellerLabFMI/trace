@@ -1,0 +1,45 @@
+# Averages and spread. Every definition states its formula in basic steps and in other definitions.
+mean:
+  version: 1
+  says: The sum of the values divided by their number, along one axis after another, or within a window in time.
+  formula: |
+    def mean(x, over: axes, window_s: s = None):
+        y = x if window_s is None else window(x, window_s)
+        for axis in over:
+            y = mark(sum(y, axis) / count(y, axis), like=x)
+        return y
+  examples:
+    - {given: {x: {axes: [cell, time], values: [[1, 2, 6], [0, 0, 3]]}, over: time}, gives: [3, 1]}
+median:
+  version: 1
+  says: The middle value, or the mean of the two middle values, along one axis after another.
+  formula: |
+    def median(x, over: axes, window_s: s = None):
+        y = x if window_s is None else window(x, window_s)
+        for axis in over:
+            n = count(y, axis)
+            z = sort(y, axis)
+            y = mark((pick(z, axis, floor((n - 1) / 2)) + pick(z, axis, floor(n / 2))) / 2, like=x)
+        return y
+  examples:
+    - {given: {x: {axes: [cell, time], values: [[5, 1, 2], [0, 4, 3]]}, over: time}, gives: [2, 3]}
+    - {given: {x: {axes: [time], values: [8, 1, 2, 4]}, over: time}, gives: 3}
+variance:
+  version: 1
+  says: The sum of the squared distances from the mean, divided by the number of values minus 1.
+  formula: |
+    def variance(x, over="time"):
+        n = count(x, over)
+        require(n >= 2, "a variance needs at least two values")
+        d = x - mean(x, over)
+        return mark(sum(d * d, over) / (n - 1), "variance", zero_level=0)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 2, 6]}}, gives: 7}
+nearest:
+  version: 1
+  says: The nearest whole number. Halves are rounded up.
+  formula: |
+    def nearest(x):
+        return floor(x + 0.5)
+  examples:
+    - {given: {x: {axes: [time], values: [1.4, 1.5, -0.5]}}, gives: [1, 2, 0]}

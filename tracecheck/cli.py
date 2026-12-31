@@ -1,4 +1,4 @@
-"""Command line: tracecheck claim.yaml --loader package.module:function [--data LOCATION] [--report FILE]"""
+"""Command line: tracecheck claim.yaml --loader package.module:function [--data LOCATION] [--definitions FOLDER] [--report FILE]"""
 
 import argparse
 import importlib
@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from .check import check
+from .library import Library
 from .loader import test_loader
 
 EXIT = {"consistent": 0, "inconsistent": 1, "cannot tell": 2}
@@ -30,6 +31,9 @@ def as_text(report):
             lines.append(f"  {d['property']} ({groups})")
     if report.get("unconfirmed"):
         lines += ["", "Meanings that nobody has confirmed"] + [f"  {path}" for path in report["unconfirmed"]]
+    open_definitions = [n for n, d in (report.get("definitions") or {}).items() if not d["confirmed_by"]]
+    if open_definitions:
+        lines += ["", f"Definitions that nobody has confirmed: {', '.join(open_definitions)}"]
     if (report.get("written_by") or {}).get("saw_code"):
         lines += ["", "The author of the claim had seen the analysis code, so the check is not independent."]
     return "\n".join(lines)
@@ -40,6 +44,7 @@ def main(arguments=None):
     parser.add_argument("claim", nargs="?", help="claim (YAML); without it, only the loader is tested")
     parser.add_argument("--loader", required=True, help="function that returns the loader, as module:function")
     parser.add_argument("--data", help="passed on to the loader, e.g. the location of the data")
+    parser.add_argument("--definitions", action="append", default=[], help="folder with further definitions")
     parser.add_argument("--report", help="write the full report to this file (JSON)")
     options = parser.parse_args(arguments)
     module, _, function = options.loader.partition(":")
@@ -49,7 +54,7 @@ def main(arguments=None):
         problems = test_loader(loader)
         print("\n".join(problems) or "The loader passed all tests.")
         return 1 if problems else 0
-    report = check(yaml.safe_load(Path(options.claim).read_text(encoding="utf-8")), loader)
+    report = check(yaml.safe_load(Path(options.claim).read_text(encoding="utf-8")), loader, Library(*options.definitions))
     print(as_text(report))
     if options.report:
         Path(options.report).write_text(json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")

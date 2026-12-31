@@ -1,0 +1,26 @@
+# Linear regression by ordinary least squares, with an intercept.
+residual:
+  version: 1
+  says: What is left of y after the best linear fit of the mean and of further variables is subtracted.
+  formula: |
+    def residual(y, on, over):
+        rest = y - mean(y, over)
+        done = []
+        for variable in on:
+            new = variable - mean(variable, over)
+            for old in done:
+                new = new - old * (sum(new * old, over) / sum(old * old, over))
+            rest = rest - new * (sum(rest * new, over) / sum(new * new, over))
+            done += [new]
+        return rest
+  tested_in: tests/test_library.py
+slope:
+  version: 1
+  says: The coefficient of x in a linear regression of y on x and on further variables.
+  formula: |
+    def slope(y, x, over, others=[]):
+        own = residual(x, others, over)
+        return sum(y * own, over) / sum(own * own, over)
+  examples:
+    - given: {y: {axes: [gene], values: [1, 3, 5]}, x: {axes: [gene], values: [0, 1, 2]}, over: gene}
+      gives: 2

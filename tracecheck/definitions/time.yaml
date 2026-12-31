@@ -1,0 +1,78 @@
+# Windows, states, events, and baselines. Times are rounded to the nearest sample.
+window:
+  version: 1
+  says: The samples from the first time up to, but not including, the second time.
+  needs: [axes.time.rate_hz]
+  formula: |
+    def window(x, window_s: s):
+        first = nearest((window_s[0] - start(x, "time")) / step(x, "time"))
+        last = nearest((window_s[1] - start(x, "time")) / step(x, "time"))
+        require(first >= 0 and last <= size(x, "time") and last > first, "the window is not inside the data")
+        t = positions(first, last, "time", start(x, "time") + first * step(x, "time"), step(x, "time"))
+        return pick(x, "time", t)
+  examples:
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 2}, window_s: [0.5, 1.5]}, gives: [6, 7]}
+keep:
+  version: 1
+  says: Only the samples of a window in time are used from here on.
+  needs: [axes.time.zero]
+  formula: |
+    def keep(x, time_s: s):
+        return mark(window(x, time_s), "keep", like=x)
+  examples:
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 1}, time_s: [2, 4]}, gives: [7, 8]}
+while:
+  called: during
+  version: 1
+  says: >
+    The samples during a state (e.g., rest). A state is defined by a trace: the samples at which its absolute value
+    is at most a limit, without those closer than a margin to a sample at which it is larger or missing.
+  needs: [axes.time.rate_hz, "states.{state}.trace", "states.{state}.unit", "states.{state}.absolute_at_most",
+          "states.{state}.margin_s"]
+  formula: |
+    def during(x, state):
+        trace = read(stated("states", state, "trace"))
+        limit = quantity(stated("states", state, "absolute_at_most"), stated("states", state, "unit"))
+        outside = choose(abs(trace) <= limit, 0, 1)
+        reach = nearest(quantity(stated("states", state, "margin_s"), "s") / step(trace, "time"))
+        near = outside
+        for i in range(reach):
+            near = near + shift(outside, "time", i + 1) + shift(outside, "time", -i - 1)
+        require(smallest(near, "time") == 0, "a recording has no sample in the state")
+        return mark(select(x, near == 0), "while", like=x)
+  tested_in: tests/test_library.py
+align:
+  version: 1
+  says: A window around every event, along the new axis trial. Time 0 is the sample nearest to the event.
+  needs: [axes.time.rate_hz]
+  formula: |
+    def align(x, to, window_s: s):
+        require(stated("variables", to, "measures") == "event times", "the variable to align to has no event times")
+        events = read(to)
+        events = rename(events, axes(events)[0], "trial")
+        center = nearest((events - start(x, "time")) / step(x, "time"))
+        first = nearest(window_s[0] / step(x, "time"))
+        last = nearest(window_s[1] / step(x, "time"))
+        t = positions(first, last, "time", first * step(x, "time"), step(x, "time"))
+        return mark(pick(x, "time", center + t), "align", like=x)
+  tested_in: tests/test_library.py
+subtract_baseline:
+  version: 1
+  says: The mean over time, or over a window in time, is subtracted.
+  formula: |
+    def subtract_baseline(x, window_s: s = None):
+        return mark(x - mean(x, "time", window_s), "subtract baseline", zero_level=0)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 3, 5, 7], rate_hz: 1}, window_s: [0, 2]}, gives: [-1, 1, 3, 5]}
+divide_by_baseline:
+  version: 1
+  says: The values are divided by their mean over time, or over a window in time.
+  formula: |
+    def divide_by_baseline(x, window_s: s = None, again=False):
+        require(again or not has(x, "divide"), "the values are already divided by a baseline")
+        known(zero_level(x) is not None, "zero_level is not stated, but needed to divide by a baseline")
+        require(zero_level(x) == 0 and not has(x, "subtract baseline"),
+                "dividing by a baseline needs values that are proportional to the signal")
+        return mark(x / mean(x, "time", window_s), "divide by baseline", zero_level=1)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 3, 4], rate_hz: 1, zero_level: 0}, window_s: [0, 2]}, gives: [0.5, 1.5, 2]}

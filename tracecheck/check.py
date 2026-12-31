@@ -1,6 +1,5 @@
 """The checker: is a claim consistent with a dataset and its stated meanings? (SPEC, section 5)"""
 
-import inspect
 import re
 from fnmatch import fnmatch
 
@@ -8,8 +7,8 @@ import numpy as np
 
 from . import __version__
 from .fingerprint import recording_fingerprint
+from .library import Context, Library, as_data
 from .meanings import Ambiguous, Contradiction, Meanings, Missing, Unknown
-from .operations import NEEDS, OPERATIONS, Context, Data
 from .statistics import NESTED, PAIRED, TESTS, UNPAIRED, nested, summarize
 
 MAX_INTERPRETATIONS = 64
@@ -21,8 +20,9 @@ REQUIRED = {"panel", "dataset", "use", "groups", "steps", "compare", "text", "la
             "tolerance", "written_by"}
 
 
-def check(claim, loader):
+def check(claim, loader, library=None):
     """Return the report of a check as a dict. Its "answer" is consistent, inconsistent, or cannot tell."""
+    library = library or Library()
     identity, description = loader.identify(), loader.describe()
     report = {
         "answer": None, "reasons": [], "panel": claim.get("panel"),
@@ -35,9 +35,11 @@ def check(claim, loader):
         report["answer"], report["reasons"] = answer, list(dict.fromkeys(reasons))
         return report
 
-    problems = _form(claim)
+    problems = _form(claim, library)
     if problems:
         return finish("cannot tell", problems)
+    report["definitions"] = {n: library.definitions[n].state() for n in sorted(
+        set().union(*(library.uses(next(iter(step))) for step in claim["steps"])))}
     for key in ("id", "version"):
         if str(claim["dataset"].get(key)) != str(identity.get(key)):
             return finish("inconsistent", [f"the claim is about {key} {claim['dataset'].get(key)}, "
@@ -47,7 +49,7 @@ def check(claim, loader):
     todo, results = [{}], []
     while todo:
         choice = todo.pop()
-        run = _Run(claim, loader, Meanings(description, choice))
+        run = _Run(claim, loader, Meanings(description, choice), library)
         try:
             outcome = run.go()
         except Ambiguous as question:
@@ -89,7 +91,7 @@ def check(claim, loader):
     return finish(answer, reasons)
 
 
-def _form(claim):
+def _form(claim, library):
     """Problems with the form of a claim."""
     problems = [f"the claim does not state: {key}" for key in sorted(REQUIRED - set(claim))]
     problems += [f"the claim has an unknown entry: {key}" for key in sorted(set(claim) - CLAIM_KEYS)]
@@ -97,14 +99,15 @@ def _form(claim):
         return problems
     for step in claim["steps"]:
         if not isinstance(step, dict) or len(step) != 1:
-            problems.append(f"a step has to name one operation: {step}")
+            problems.append(f"a step has to name one definition: {step}")
             continue
         (name, options), = step.items()
-        if name not in OPERATIONS:
-            problems.append(f"unknown operation: {name}")
+        if name not in library.definitions:
+            problems.append(f"unknown definition: {name}")
             continue
         try:
-            inspect.signature(OPERATIONS[name]).bind(None, None, **(options or {}))
+            definition = library.definitions[name]
+            definition.bind({definition.names[0]: None, **(options or {})})
         except TypeError as error:
             problems.append(f"{name}: {error}")
         if (options or {}).get("over") == "recording" and (name not in ("mean", "median") or step is not claim["steps"][-1]):
@@ -133,8 +136,8 @@ def _form(claim):
 class _Run:
     """One computation of the claim, under one interpretation of the meanings."""
 
-    def __init__(self, claim, loader, meanings):
-        self.claim, self.loader, self.meanings = claim, loader, meanings
+    def __init__(self, claim, loader, meanings, library):
+        self.claim, self.loader, self.meanings, self.library = claim, loader, meanings, library
         self.remarks = []  # listed for the reader, they don't change the answer
         self.differences, self.recordings, self.members = [], {}, {}
 
@@ -171,10 +174,8 @@ class _Run:
         needed = [("variables", variable, key) for key in ("axes", "measures", "unit", "history")]
         needed.append(("design", "independent_unit"))
         for step in self.claim["steps"]:
-            needed += NEEDS.get(next(iter(step)), [])
-            if "while" in step:
-                needed += [("states", step["while"]["state"], key)
-                           for key in ("trace", "unit", "absolute_at_most", "margin_s")]
+            (name, options), = step.items()
+            needed += self.library.needs(name, options or {})
         missing = [".".join(path) for path in dict.fromkeys(needed) if not self.meanings.has(*path)]
         if missing:
             raise Missing(", ".join(missing))
@@ -272,8 +273,8 @@ class _Run:
             values = np.take(values, chosen, axis=axes.index(axis))
             labels[axis] = [labels[axis][i] for i in chosen]
         zero = m.get("variables", variable, "zero_level") if m.has("variables", variable, "zero_level") else None
-        return Data(values, axes, labels, m.get("variables", variable, "unit"), zero,
-                    list(m.get("variables", variable, "history")), skip_missing="missing" in self.claim)
+        return as_data(m, variable, values, labels, zero_level=zero, skip_missing="missing" in self.claim,
+                       history=list(m.get("variables", variable, "history")))
 
     def _test_meanings(self, groups):
         """Test the meanings on the values, before anything is computed (K4)."""
@@ -433,7 +434,7 @@ class _Run:
                 options = dict(options or {})
                 if options.get("over") == "recording":
                     continue  # done below, when all recordings have been computed
-                data = OPERATIONS[name](data, context, **options)
+                data = self.library.apply(name, context, data, **options)
             if data.values.ndim == 0:
                 key = observation if unit == "recording" else m.observation(observation, unit)
                 self.members[observation] = [str(key)]

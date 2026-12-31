@@ -80,7 +80,7 @@ def test_unconfirmed_meanings_are_listed():
 
 
 @pytest.mark.parametrize("change, reason", [
-    (_set("steps", to=[{"magic": {}}]), "unknown operation: magic"),
+    (_set("steps", to=[{"magic": {}}]), "unknown definition: magic"),
     (_set("steps", 0, to={"align": {"to": "stimulus"}}), "window_s"),
     (_set("tolerance", to={}), "tolerance"),
     (_set("result", to={}), "no result"),

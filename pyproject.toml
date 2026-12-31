@@ -19,3 +19,6 @@ tracecheck = "tracecheck.cli:main"
 
 [tool.setuptools]
 packages = ["tracecheck"]
+
+[tool.setuptools.package-data]
+tracecheck = ["definitions/*.yaml"]
