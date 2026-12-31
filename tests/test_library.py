@@ -267,7 +267,7 @@ def test_a_lab_can_add_a_definition(tmp_path):
 
 @pytest.mark.parametrize("formula", [
     "def mine(x):\n    import os", "def mine(x):\n    return x.values", "def mine(x):\n    return open('file')",
-    "def mine(x):\n    return mine(x)", "def mine(x):\n    while x:\n        x = 1", "def mine(x):\n    return lambda: x",
+    "def mine(x):\n    return mine(x)", "def mine(x):\n    while x > 0:\n        x = 1", "def mine(x):\n    return lambda: x",
     "def other(x):\n    return x", "def mine(x):\n    return [y for y in x]", "def mine(x):\n    return (x.a)(1)"])
 def test_what_a_definition_cannot_do(tmp_path, formula):
     with pytest.raises(ValueError):
