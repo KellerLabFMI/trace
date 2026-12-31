@@ -39,7 +39,7 @@ Version 0.2, draft, 2026-12-31. Nothing here is final. "Must" marks a requiremen
 
 **D8. Source.** Every meaning states where it comes from (e.g., copied from the acquisition system, written by the processing code, or entered by a person) and who confirmed it. An unconfirmed meaning is allowed, but is marked as such.
 
-**D9. Ambiguous terms.** Where a term has several definitions in use (e.g., dF/F), the meaning states which one applies. It should also list known misreadings (e.g., a file prefix that looks like a brain area but is not).
+**D9. Ambiguous terms.** Where a term has several definitions in use (e.g., dF/F), the meaning states which one applies. A definition says what something is, in positive terms, and does not rely on a list of what it is not. A list of known misreadings can be added where one is common.
 
 Not required are a particular file format, database, language, or folder structure. Meanings may be stored in the data file or next to it, as long as they carry the identifier and version of the dataset.
 
@@ -135,7 +135,7 @@ These rules are part of the checker itself. Trace takes the idea of a small trus
 
 **K4. Test the meanings.** Where a meaning can be tested on the values, the checker does so (e.g., a variable divided by its median has a median of 1).
 
-**K5. Words and conditions.** The checker traces every label, condition, and term in the panel and its legend to a meaning. It also compares all recorded properties between the conditions, and lists those that differ other than the intended one.
+**K5. Words and conditions.** The checker traces every label, condition, and term in the panel and its legend to a meaning. A label that is traced to no meaning, or that is not among the names of its meaning, gives "cannot tell". Words of the text without a label are listed. It also compares all recorded properties between the conditions, and lists those that differ other than the intended one.
 
 A restriction to a part of the data (e.g., only some cells) has to be named in the text as well.
 

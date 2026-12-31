@@ -13,6 +13,8 @@ from .operations import NEEDS, OPERATIONS, Context, Data
 from .statistics import NESTED, PAIRED, TESTS, UNPAIRED, nested, summarize
 
 MAX_INTERPRETATIONS = 64
+SMALL_WORDS = set("a after all an and are as at before between by during each for from had has have in into is it its of "
+                  "on or per than that the their these this to was were which while with within without".split())
 CLAIM_KEYS = {"trace", "panel", "dataset", "use", "where", "groups", "pick", "axes", "missing", "steps",
               "compare", "text", "labels", "states", "result", "tolerance", "written_by"}
 REQUIRED = {"panel", "dataset", "use", "groups", "steps", "compare", "text", "labels", "result",
@@ -369,6 +371,9 @@ class _Run:
         """Trace the words of the text to meanings (K5)."""
         text, labels, m = self.claim["text"], self.claim["labels"], self.meanings
         wrong, unclear = [], []
+        words = _words_without_label(text, labels)
+        if words:
+            self.remarks.append(f"words of the text without a label: {', '.join(words)}")
         for phrase, target in labels.items():
             if not _contains(text, phrase):
                 unclear.append(f"the label {phrase!r} does not occur in the text")
@@ -528,6 +533,14 @@ class _Run:
 
 def _contains(text, phrase):
     return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def _words_without_label(text, labels):
+    """The words of a text that no label covers, so that a reader can see what was not traced."""
+    for phrase in sorted(labels, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(phrase)}(?!\w)", " ", text, flags=re.IGNORECASE)
+    words = re.findall(r"\w[\w-]*", text)
+    return list(dict.fromkeys(w for w in words if re.search(r"[^\W\d]", w) and w.lower() not in SMALL_WORDS))
 
 
 def _show(value):
