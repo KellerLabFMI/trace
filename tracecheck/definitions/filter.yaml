@@ -5,11 +5,11 @@ filter:
     Butterworth filter (order 4 by default), or elliptic filter of the lowest order that keeps the band within
     ripple_db and lowers everything beyond stop_hz by attenuation_db. With zero_phase, the values are filtered forward
     and backward, so that both effects double. mirror_s adds a mirrored copy of this duration at both ends, and
-    removes it afterwards. A band with one open end (null) makes a low-pass or high-pass filter.
+    removes it afterwards. With mirror_repeats_ends, this copy begins with the first and the last sample itself. A band with one open end (null) makes a low-pass or high-pass filter.
   needs: [axes.time.rate_hz]
   formula: |
     def filter(x, band_hz: Hz, order=None, zero_phase=True, mirror_s: s = 0, design="butterworth", stop_hz: Hz = None,
-               ripple_db=None, attenuation_db=None):
+               ripple_db=None, attenuation_db=None, mirror_repeats_ends=False):
         low = None if band_hz[0] is None else warp(band_hz[0] * step(x, "time"))
         high = None if band_hz[1] is None else warp(band_hz[1] * step(x, "time"))
         elliptic = stop_hz is not None and ripple_db is not None and attenuation_db is not None
@@ -25,7 +25,7 @@ filter:
         m = nearest(mirror_s / step(x, "time"))
         if m > n - 1:
             m = n - 1
-        y = mirrored(x, m) if m > 0 else x
+        y = mirrored(x, m, mirror_repeats_ends) if m > 0 else x
         if zero_phase:
             y = backward(settled(backward(settled(extended(y, 3 * (len(f[1]) + 1)), f)), f))
             m = m + 3 * (len(f[1]) + 1)
@@ -152,13 +152,16 @@ backward:
   examples: [{given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}}, gives: [3, 2, 1]}]
 mirrored:
   version: 1
-  says: The values with n mirrored samples at both ends. The first and last samples are not repeated.
+  says: The values with n mirrored samples at both ends, without or with the first and last samples themselves.
   formula: |
-    def mirrored(x, n):
+    def mirrored(x, n, repeat=False):
         last = size(x, "time") - 1
         i = positions(-n, last + 1 + n, "time", 0, step(x, "time"))
-        return pick(x, "time", choose(i > last, 2 * last - i, abs(i)))
-  examples: [{given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}, n: 2}, gives: [3, 2, 1, 2, 3, 2, 1]}]
+        more = 1 if repeat else 0
+        return pick(x, "time", choose(i > last, 2 * last + more - i, choose(i < 0, -i - more, i)))
+  examples:
+    - {given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}, n: 2}, gives: [3, 2, 1, 2, 3, 2, 1]}
+    - {given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}, n: 2, repeat: true}, gives: [2, 1, 1, 2, 3, 3, 2]}
 extended:
   version: 1
   says: The values with n samples at both ends that are mirrored and turned around the first and the last value.

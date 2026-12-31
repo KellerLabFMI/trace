@@ -1,17 +1,20 @@
 # Windows, states, events, and baselines. Times are rounded to the nearest sample.
 window:
   version: 1
-  says: The samples from the first time up to, but not including, the second time.
+  says: The samples from the first time up to, but not including, the second time, or to the end if it is null.
   needs: [axes.time.rate_hz]
   formula: |
     def window(x, window_s: s):
         first = nearest((window_s[0] - start(x, "time")) / step(x, "time"))
-        last = nearest((window_s[1] - start(x, "time")) / step(x, "time"))
+        last = size(x, "time")
+        if window_s[1] is not None:
+            last = nearest((window_s[1] - start(x, "time")) / step(x, "time"))
         require(first >= 0 and last <= size(x, "time") and last > first, "the window is not inside the data")
         t = positions(first, last, "time", start(x, "time") + first * step(x, "time"), step(x, "time"))
         return pick(x, "time", t)
   examples:
     - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 2}, window_s: [0.5, 1.5]}, gives: [6, 7]}
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 2}, window_s: [0.5, null]}, gives: [6, 7, 8]}
 keep:
   version: 1
   says: Only the samples of a window in time are used from here on.
@@ -27,17 +30,23 @@ while:
   says: >
     The samples during a state (e.g., rest). A state is defined by a trace: the samples at which its absolute value
     is at most a limit, without those closer than a margin to a sample at which it is larger or missing.
+    With "ends", the margin is also left out at the start and at the end of the recording.
   needs: [axes.time.rate_hz, "states.{state}.trace", "states.{state}.unit", "states.{state}.absolute_at_most",
           "states.{state}.margin_s"]
   formula: |
-    def during(x, state):
+    def during(x, state, ends=False):
         trace = read(stated("states", state, "trace"))
+        if has(x, "keep"):
+            trace = window(trace, [start(x, "time"), start(x, "time") + size(x, "time") * step(x, "time")])
         limit = quantity(stated("states", state, "absolute_at_most"), stated("states", state, "unit"))
         outside = choose(abs(trace) <= limit, 0, 1)
         reach = nearest(quantity(stated("states", state, "margin_s"), "s") / step(trace, "time"))
         near = outside
         for i in range(reach):
             near = near + shift(outside, "time", i + 1) + shift(outside, "time", -i - 1)
+        if ends:
+            n = positions(0, size(trace, "time"), "time", start(trace, "time"), step(trace, "time"))
+            near = near + choose((n < reach) | (n >= size(trace, "time") - reach), 1, 0)
         require(smallest(near, "time") == 0, "a recording has no sample in the state")
         return mark(select(x, near == 0), "while", like=x)
   tested_in: tests/test_library.py

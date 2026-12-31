@@ -80,11 +80,12 @@ def test_elliptic_filter_agrees_with_scipy(band, stop, kind, ripple, attenuation
     assert y.values == pytest.approx(signal.sosfiltfilt(sos, x), abs=1e-8)
 
 
-def test_mirrored_ends():
+@pytest.mark.parametrize("repeat, mode", [(False, "reflect"), (True, "symmetric")])
+def test_mirrored_ends(repeat, mode):
     x, pad = _walk(), 500
     sos = signal.butter(4, [0.3, 3], "bandpass", fs=RATE, output="sos")
-    longer = np.pad(x, ((0, 0), (pad, pad)), mode="reflect")
-    y = apply("filter", data(x), band_hz=[0.3, 3], mirror_s=5)
+    longer = np.pad(x, ((0, 0), (pad, pad)), mode=mode)
+    y = apply("filter", data(x), band_hz=[0.3, 3], mirror_s=5, mirror_repeats_ends=repeat)
     assert y.values == pytest.approx(signal.sosfiltfilt(sos, longer)[:, pad:-pad], abs=1e-8)
     assert y.zero_level == 0 and y.about["time"].start == 0
 
@@ -150,6 +151,10 @@ def test_while_keeps_a_state_with_its_margin():
     for name, options in (("filter", {"band_hz": [1, 3]}), ("keep", {"time_s": [0, 1]})):
         with pytest.raises(Contradiction):  # time is no longer continuous
             apply(name, y, **options)
+    y = apply("while", data(TIME), context(running), state="rest", ends=True)
+    assert y.values[0] == pytest.approx(TIME[kept][10:-10])
+    y = apply("while", apply("keep", data(TIME), time_s=[1, None]), context(running), state="rest")
+    assert y.values[0] == pytest.approx(TIME[kept][100:])
     for wrong in (context(running, unit="m/s"), context(running + 9), context(running[1:])):
         with pytest.raises(Contradiction):
             apply("while", data(TIME), wrong, state="rest")
