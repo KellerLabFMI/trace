@@ -12,4 +12,19 @@ The name describes the check. *Typed* means that every value comes with a stated
 
 Trace does not prescribe a file format, a programming language, or a folder structure. Each lab writes a loader for its own data. What the data have to provide is described in [SPEC.md](SPEC.md).
 
-Status: draft of the specification. There is no checker yet.
+## Try it
+
+```
+conda create -n trace --override-channels -c conda-forge python numpy scipy pyyaml pytest pip
+conda activate trace
+pip install --no-deps -e .
+tracecheck examples/response.yaml --loader examples.made_up:load
+```
+
+The example uses made-up data. `examples/made_up.py` shows what a loader provides, and `examples/response.yaml` is a claim. Without a claim, `tracecheck` tests the loader.
+
+## Status
+
+First version of the checker, for trials. It covers comparisons of two groups, with one value per unit (e.g., per animal) or with nested data (e.g., cells in animals, tested with a hierarchical bootstrap). What it does not know (e.g., more than two groups, or a test for every time point), it answers with "cannot tell".
+
+`python -m tests.known_errors` introduces 15 errors into the example, one at a time. All of them are found, including 10 that leave every number of the figure correct. The checker was written with these errors in mind, so this does not show how many errors it finds in real figures.
