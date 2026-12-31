@@ -1,0 +1,167 @@
+# Trace specification
+
+Trace stands for Typed Raw-data And Claim Equivalence.
+
+Version 0.1, draft, 2026-12-31. Nothing here is final. "Must" marks a requirement, "should" a recommendation.
+
+## 1. Terms
+
+| Term | What it is |
+|---|---|
+| Dataset | The data that a figure is based on, in whatever form they are stored |
+| Variable | A named set of values in the dataset (e.g., activity, running speed) |
+| Axis | What a variable runs along (e.g., animal, recording, cell, time) |
+| Meaning | A statement needed to interpret the values that cannot be inferred from the values themselves |
+| Loader | A small program, written by the lab, that gives the checker access to the dataset |
+| Claim | A description of what a figure shows, as data and not as code |
+| Result | The numbers that are plotted or reported |
+| Checker | The fixed program that computes the claim from the dataset and compares it with the result |
+
+**What "raw data" refers to.** In the name, raw data are the values in the dataset, before the analysis that leads to the figure. They may already have been processed (e.g., divided by a baseline), as long as this is stated.
+
+**What counts as a meaning.** Would the statement change if the experiment had been different, but the files contained identical bytes? If so, it is a meaning. If not, it is a computation. Meanings are of three kinds: (a) reference (what an identifier, field, or code refers to), (b) scale and convention (unit, sign, time base, and baseline), and (c) design (which group is the control, when the treatment was given, and which observations are independent).
+
+## 2. What the data must provide
+
+**D1. Identity.** The dataset has a permanent identifier and a version. The same identifier and version always refer to the same values.
+
+**D2. Access by name.** Every value used can be reached by the name of its variable and its position along named axes. "The third column" is not sufficient.
+
+**D3. Observations.** Every animal, recording, cell, or other unit has an identifier that does not depend on its position, and it is stated which unit belongs to which (e.g., this cell to this animal).
+
+**D4. Quantity.** For every variable used it is stated what was measured, in which unit, and how the values were processed before they were stored (e.g., divided by a baseline, filtered, or averaged).
+
+**D5. Conditions.** For every observation it is stated which condition it belongs to. A condition must not be implied by the order of recordings or by a file name.
+
+**D6. Time.** Where time matters, the unit and the zero point are stated.
+
+**D7. Gaps.** Missing values are marked as missing. Excluded observations are listed with the reason.
+
+**D8. Source.** Every meaning states where it comes from (e.g., copied from the acquisition system, written by the processing code, or entered by a person) and who confirmed it. An unconfirmed meaning is allowed, but is marked as such.
+
+**D9. Ambiguous terms.** Where a term has several definitions in use (e.g., dF/F), the meaning states which one applies. It should also list known misreadings (e.g., a file prefix that looks like a brain area but is not).
+
+Not required are a particular file format, database, language, or folder structure. Meanings may be stored in the data file or next to it, as long as they carry the identifier and version of the dataset.
+
+## 3. The loader
+
+The loader is the only part that knows how a lab stores its data. It must answer three requests:
+
+| Request | Answer |
+|---|---|
+| Identify | identifier, version, and a fingerprint of the values |
+| Describe | all variables with their axes and meanings, and all observations with their conditions |
+| Read | the values of one variable for selected observations, with the labels of every axis |
+
+**L1. The loader does not analyze.** It must not filter, normalize, average, or leave out data. Otherwise an error could hide in the loader, where Trace does not look.
+
+**L2. Changes are declared.** If the loader has to change values (e.g., convert a unit), it states this as a meaning.
+
+**L3. Missing means missing.** If a meaning is not available, the loader says so. It does not guess or fill in a default.
+
+**L4. The loader only reads.** It must not change the dataset.
+
+**L5. The loader is tested.** Trace will provide a set of tests that every loader has to pass. The report of a check names the loader and its version.
+
+The fingerprint is calculated from the values as they are loaded, and not from the bytes of the file. It thus remains the same when the file format changes.
+
+## 4. The claim
+
+A claim states, for one panel of a figure:
+
+1. the dataset, with identifier and version,
+2. the observations used, selected by condition and not by position,
+3. the operations, in order,
+4. the unit of statistics (e.g., the animal) and the test,
+5. the text of the panel and its legend,
+6. the result, as numbers, and
+7. the tolerance within which the recomputed numbers have to agree.
+
+**C1.** A claim contains no code. It uses only operations that the checker knows.
+
+**C2.** A claim is written from the figure and its legend, and not from the analysis code. Otherwise it would carry over the assumptions that Trace is meant to test. The claim states who or what wrote it, and whether they had seen the code.
+
+**C3.** The tolerance is set before the comparison.
+
+**C4.** Where chance is involved (e.g., a bootstrap), the claim states the number of repetitions, and the tolerance accounts for it.
+
+A made-up example:
+
+```yaml
+panel: 2B
+dataset: {id: example-0001, version: 3}
+select:
+  variable: activity
+  where: {condition: [control, treated]}
+steps:
+  - align: {to: stimulus onset, window_s: [-1, 1]}
+  - subtract: {mean_of_window_s: [-1, 0]}
+  - mean: {over: time, window_s: [0, 1]}
+  - mean: {over: [trial, cell], within: animal}
+compare:
+  unit: animal
+  test: unpaired t
+  groups: [control, treated]
+text: figure_2B_legend.txt
+result: figure_2B.csv
+tolerance: {relative: 0.001}
+written_by: {name: person or program, saw_code: false}
+```
+
+## 5. The checker
+
+The checker is one fixed program. It does not change from figure to figure.
+
+**K1. Small core.** The core contains a small number of basic operations: select, align to an event, arithmetic, filter, average, correlate, and a few statistical tests. Each has a written definition and tests with known answers.
+
+**K2. Definitions on top.** Everything else (e.g., a particular normalization) is defined in terms of the core operations. The library of definitions can grow without a change to the core.
+
+**K3. Rules for meanings.** Before it computes anything, the checker tests whether each operation is allowed for the stated meanings. For example, two variables with different units cannot be averaged, a normalized variable cannot be normalized again without saying so, a paired test needs pairs, and cells of the same animal are not independent animals.
+
+These rules are part of the checker itself. Trace takes the idea of a small trusted core from proof assistants such as Lean, but does not use or require one.
+
+**K4. Test the meanings.** Where a meaning can be tested on the values, the checker does so (e.g., a variable divided by its median has a median of 1).
+
+**K5. Words and conditions.** The checker traces every label, condition, and term in the panel and its legend to a meaning. It also compares all recorded properties between the conditions, and lists those that differ other than the intended one.
+
+**K6. No help from the result.** The checker must not use the result to choose between interpretations.
+
+**K7. Answers.**
+
+| Answer | When |
+|---|---|
+| Consistent | the result follows from the dataset, the stated meanings, and the claim |
+| Inconsistent | the result does not follow under any interpretation that the stated meanings allow, or a stated meaning or a label is contradicted |
+| Cannot tell | a meaning is missing, it allows several interpretations that lead to different answers, or an operation is not known. The answer names what is missing |
+
+**K8. Report.** Every check produces a report with the answer, the identifier, version, and fingerprint of the dataset, the versions of checker and loader, all meanings relied on, which of these are unconfirmed, and every property that differs between the conditions.
+
+**K9. Known errors as tests.** The checker is run regularly on a collection of known errors, both real ones and ones introduced on purpose. The fraction it finds is published with each version.
+
+## 6. Levels
+
+A lab can start with the first level.
+
+| Level | Requirement |
+|---|---|
+| 1. Described | the data meet D1 to D9 and have a loader that passes the tests |
+| 2. Checkable | in addition, every panel has a claim and its result as numbers |
+| 3. Checked | in addition, every panel has a report, and all answers are published, including "inconsistent" and "cannot tell" |
+
+## 7. When to check
+
+A check should run every time a result is recorded for others to rely on, not only before a publication. It is repeated when something it relied on changes: the version of the dataset, a definition, the claim, or the checker. The report states what it relied on, so that a program can find the results that have to be checked again.
+
+## 8. What Trace does not show
+
+- **That a meaning is true.** If the wrong animal is recorded as treated, data and figure agree and are both wrong.
+- **That the data were processed correctly before they entered the dataset.** The check starts at the dataset.
+- **That the analysis was a good choice.** A consistent figure can still answer the wrong question.
+- **Errors that do not affect the figure.** A pass covers one figure, not the dataset.
+
+## 9. Open questions
+
+1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
+2. Can one claim use several datasets?
+3. How is an image or an example trace checked, where there is no single number to compare?
+4. Which operations belong to the core? The first trials will show which ones are needed.
