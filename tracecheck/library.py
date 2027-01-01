@@ -50,6 +50,11 @@ class Definition:
         self.calls = {n.func.id for line in self.body for n in ast.walk(line) if isinstance(n, ast.Call)}
         self.fingerprint = hashlib.sha256(about["formula"].strip().encode()).hexdigest()[:16]
 
+    @property
+    def compares(self):
+        """For a test: whether both groups need the same units (paired) or different ones (unpaired)."""
+        return self.about.get("compares")
+
     def state(self):
         """What the report says about the definition."""
         return {"version": self.about["version"], "fingerprint": self.fingerprint, "says": self.about["says"].strip(),
@@ -99,6 +104,14 @@ class Library:
             elif other not in core.STEPS and other not in ("read", "stated", "label", "range", "len"):
                 raise ValueError(f"{name} uses {other}, which is not defined")
         return found
+
+    def compare(self, test, groups, over, sizes=None, **options):
+        """The numbers that a test gives for two groups {name: values}, by name."""
+        definition, (first, second) = self.definitions[test], groups
+        more = {"sizes": sizes} if sizes else {}
+        found = self.apply(test, None, a=groups[first], b=groups[second], over=over, **more, **options)
+        return {name.format(a=first, b=second): float(x.values if isinstance(x, core.Data) else x)
+                for name, x in zip(definition.about["gives"], found, strict=True)}
 
     def needs(self, name, options):
         """The meanings that a definition cannot do without, to name all missing ones at once."""

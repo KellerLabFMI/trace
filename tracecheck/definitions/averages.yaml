@@ -35,6 +35,25 @@ variance:
         return mark(sum(d * d, over) / (n - 1), "variance", zero_level=0)
   examples:
     - {given: {x: {axes: [time], values: [1, 2, 6]}}, gives: 7}
+standard_error:
+  version: 1
+  says: The square root of the variance divided by the number of values.
+  formula: |
+    def standard_error(x, over):
+        return sqrt(variance(x, over) / count(x, over))
+  examples:
+    - {given: {x: {axes: [cell], values: [1, 5]}, over: cell}, gives: 2}
+quantile:
+  version: 1
+  says: The value below which a given share of the values lies, on a straight line between the two nearest values.
+  formula: |
+    def quantile(x, over, share):
+        place = (count(x, over) - 1) * share
+        z = sort(x, over)
+        low = pick(z, over, floor(place))
+        return low + (pick(z, over, 0 - floor(0 - place)) - low) * (place - floor(place))
+  examples:
+    - {given: {x: {axes: [cell], values: [3, 1, 2]}, over: cell, share: 0.25}, gives: 1.5}
 nearest:
   version: 1
   says: The nearest whole number. Halves are rounded up.

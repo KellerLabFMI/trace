@@ -127,11 +127,11 @@ This claim and its data are in the folder `examples`. `labels` traces the words 
 
 The checker is one fixed program. It does not change from figure to figure.
 
-**K1. Small core.** The core contains only basic steps: read a variable or a stated meaning; arithmetic, comparison, and simple functions; select, pick, and match values by position, property, or label; sum, count, smallest, and largest value along an axis; sort; shift; a recursion along an axis; and a random order with a stated start value. A step is added only if something cannot be expressed with those that exist. Names of analyses (e.g., mean, filter, or correlation) do not occur in the core.
+**K1. Small core.** The core contains only basic steps: read a variable or a stated meaning; arithmetic, comparison, and simple functions; select, pick, and match values by position, property, or label; sum, count, smallest, and largest value along an axis; sort; shift; a recursion along an axis; and random numbers with a stated start value. A step is added only if something cannot be expressed with those that exist. Names of analyses (e.g., mean, filter, or correlation) do not occur in the core.
 
 **K2. Definitions on top.** Everything else is a definition, i.e., a named combination of basic steps and of other definitions. A definition states its version, one sentence that says what it computes, its formula, examples with known answers or the test that compares it with an independent computation, and who confirmed it. A formula can use nothing but basic steps and definitions, and always ends. Definitions of general use belong to Trace, and those of one lab to that lab. The library can thus grow without a change to the core, and an unknown analysis is a definition that has yet to be written, and not a limit of the checker.
 
-A definition is written from the figure, its legend, and the methods, and not from the analysis code. Otherwise the check repeats the code. The statistical tests of the claim are still part of the checker, and will become definitions.
+A definition is written from the figure, its legend, and the methods, and not from the analysis code. Otherwise the check repeats the code. The statistical tests are definitions as well. They state whether they need the same or different units in the two groups, and the checker tests this.
 
 **K3. Rules for meanings.** Before it computes anything, the checker tests whether each step is allowed for the stated meanings. For example, two variables with different units cannot be averaged, a normalized variable cannot be normalized again without saying so, a paired test needs pairs, and cells of the same animal are not independent animals.
 
@@ -183,4 +183,4 @@ A check should run every time a result is recorded for others to rely on, not on
 1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
 2. Can one claim use several datasets?
 3. How is an image or an example trace checked, where there is no single number to compare?
-4. Which basic steps are missing? The present ones are sufficient for averages, variance, baselines, windows around events, Butterworth and elliptic filters, correlations, and linear regression. Not yet tried are clustering, mixed models, and images. Tests for every time point and comparisons of more than two groups need a change to the form of the claim.
+4. Which basic steps are missing? The present ones are sufficient for averages, variance, baselines, windows around events, Butterworth and elliptic filters, correlations, linear regression, t and rank tests, and hierarchical bootstraps. Not yet tried are clustering, mixed models, and images. Tests for every time point and comparisons of more than two groups need a change to the form of the claim.

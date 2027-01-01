@@ -10,7 +10,7 @@ from .fingerprint import recording_fingerprint
 from .core import join
 from .library import Context, Library, as_data
 from .meanings import Ambiguous, Contradiction, Meanings, Missing, Unknown
-from .statistics import NESTED, PAIRED, TESTS, UNPAIRED, nested, summarize
+from .statistics import SUMMARY, nested, summarize
 
 MAX_INTERPRETATIONS = 64
 SMALL_WORDS = set("a after all an and are as at before between by during each for from had has have in into is it its of "
@@ -40,7 +40,7 @@ def check(claim, loader, library=None):
     if problems:
         return finish("cannot tell", problems)
     report["definitions"] = {n: library.definitions[n].state() for n in sorted(
-        set().union(*(library.uses(next(iter(step))) for step in claim["steps"] if "join" not in step)))}
+        set().union(*(library.uses(name) for name in _used(claim))))}
     for key in ("id", "version"):
         if str(claim["dataset"].get(key)) != str(identity.get(key)):
             return finish("inconsistent", [f"the claim is about {key} {claim['dataset'].get(key)}, "
@@ -92,6 +92,17 @@ def check(claim, loader, library=None):
     return finish(answer, reasons)
 
 
+def _used(claim):
+    """The definitions that a claim names, and those of the numbers that every result can contain."""
+    names = {next(iter(step)) for step in claim["steps"]} - {"join"}
+    return names | set(SUMMARY) | ({claim["compare"]["test"]} if claim["compare"].get("test") else set())
+
+
+def _options(claim):
+    """What a claim states for its test, besides its name and units (e.g., the number of repetitions)."""
+    return {k: v for k, v in claim["compare"].items() if k not in ("unit", "test", "within")}
+
+
 def _form(claim, library):
     """Problems with the form of a claim."""
     problems = [f"the claim does not state: {key}" for key in sorted(REQUIRED - set(claim))]
@@ -119,11 +130,19 @@ def _form(claim, library):
         if (options or {}).get("over") == "recording" and (name not in ("mean", "median") or step is not claim["steps"][-1]):
             problems.append("averaging over recordings has to be a mean or median, and the last step")
     test = claim["compare"].get("test")
-    if test and test not in TESTS:
+    if test and (test not in library.definitions or not library.definitions[test].compares):
         problems.append(f"unknown test: {test}")
-    if test in NESTED:
-        problems += [f"the claim does not state: compare.{key}" for key in ("within", "repetitions")
-                     if key not in claim["compare"]]
+    elif test:
+        about = library.definitions[test]
+        if about.about.get("nested") and "within" not in claim["compare"]:
+            problems.append("the claim does not state: compare.within")
+        try:
+            about.bind({**dict.fromkeys(("a", "b", "over", *(["sizes"] if about.about.get("nested") else []))),
+                        **_options(claim)})
+        except TypeError as error:
+            problems.append(f"compare.{test}: {error}")
+    elif _options(claim):
+        problems.append(f"options of a test, but no test: {', '.join(_options(claim))}")
     if claim.get("missing", "skip") != "skip":
         problems.append(f"unknown treatment of missing values: {claim['missing']}")
     if test and len(claim["groups"]) != 2:
@@ -156,14 +175,14 @@ class _Run:
         reasons, unclear = self._words(groups)
         values = {name: self._units(name, observations) for name, observations in groups.items()}
         test = self.claim["compare"].get("test")
-        if test in NESTED:
+        if self._nested():
             values = self._nest(groups, values)
-            computed = nested(values, test, self.claim["compare"]["repetitions"])
+            computed = nested(self.library, values, test, **_options(self.claim))
             # from here on, a unit is a cluster (e.g., an animal) with the mean of its values
             values = {g: {c: computed[f"value.{g}.{c}"] for c in clusters} for g, clusters in values.items()}
         else:
             self._statistics_rules(values)
-            computed = summarize(values, test)
+            computed = summarize(self.library, values, test, **_options(self.claim))
         comparison, wrong, unknown = self._compare(computed)
         reasons += wrong + self._states(values, computed)
         unclear += unknown
@@ -493,7 +512,7 @@ class _Run:
             if len(out[group]) < 2:
                 raise Contradiction(f"a test needs at least two {within}s in each group")
         first, second = out.values()
-        if test == "paired hierarchical bootstrap":
+        if self.library.definitions[test].compares == "paired":
             if {c: set(u) for c, u in first.items()} != {c: set(u) for c, u in second.items()}:
                 raise Contradiction("a paired test needs the same units in both groups")
         else:
@@ -503,9 +522,13 @@ class _Run:
                                     f"In both of them: {', '.join(sorted(both))}")
         return out
 
+    def _nested(self):
+        test = self.claim["compare"].get("test")
+        return bool(test and self.library.definitions[test].about.get("nested"))
+
     def _independent(self):
         unit, independent = self.claim["compare"]["unit"], self.meanings.get("design", "independent_unit")
-        if self.claim["compare"].get("test") in NESTED:
+        if self._nested():
             return  # checked in _nest
         if self.claim["compare"].get("test") and unit != independent:
             raise Contradiction(f"the test treats every {unit} as independent, "
@@ -515,10 +538,11 @@ class _Run:
         test, unit = self.claim["compare"].get("test"), self.claim["compare"]["unit"]
         if len(values) == 2 and test:
             first, second = (set(v) for v in values.values())
-            if test in PAIRED and first != second:
+            kind = self.library.definitions[test].compares
+            if kind == "paired" and first != second:
                 raise Contradiction(f"a paired test needs every {unit} in both groups. "
                                     f"In only one of them: {', '.join(sorted(first ^ second))}")
-            if test in UNPAIRED and first & second:
+            if kind == "unpaired" and first & second:
                 raise Contradiction(f"an unpaired test needs different {unit}s in the two groups. "
                                     f"In both of them: {', '.join(sorted(first & second))}")
             if min(len(first), len(second)) < 2:

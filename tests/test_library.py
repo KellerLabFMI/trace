@@ -9,7 +9,6 @@ from tracecheck import core
 from tracecheck.fingerprint import value_digest
 from tracecheck.library import Context, Definition, Library, as_data
 from tracecheck.meanings import Contradiction, Meanings, Missing, Unknown
-from tracecheck.statistics import summarize
 
 RATE = 100.0
 TIME = np.arange(6000) / RATE
@@ -122,14 +121,6 @@ def test_normalizing_twice_is_refused():
         apply("divide_by_baseline", data(TIME, zero_level=1.0))
 
 
-def test_statistics():
-    a, b = {"x": 1.0, "y": 2.0, "z": 4.0}, {"z": 6.0, "x": 2.5, "y": 2.2}
-    out = summarize({"a": a, "b": b}, "paired t")
-    assert out["change.z"] == 2 and out["change"] == pytest.approx((1.5 + 0.2 + 2) / 3)
-    assert out["p"] == pytest.approx(stats.ttest_rel([2.5, 2.2, 6], [1, 2, 4]).pvalue)
-    assert out["sem.a"] == pytest.approx(stats.sem([1, 2, 4]))
-
-
 def test_fingerprint_depends_on_values_only():
     x = np.array([[1.5, -0.0, np.nan], [2, 3, 4]], dtype=np.float32)
     same = np.asfortranarray(x.astype(">f8"))
@@ -240,7 +231,7 @@ def test_ranks_and_random_order():
     place = core.positions(0, 3, "cell")
     order = core.sort(core.replace(place, about=x.about), "cell", x)
     assert order.values.tolist() == [1, 2, 0]
-    a, b = (core.random_order(quantity(np.arange(50), "1"), "cell", 3).values for _ in range(2))
+    a, b = (core.sort(core.positions(0, 50, "cell"), "cell", core.random("cell", 50, 3)).values for _ in range(2))
     assert np.array_equal(a, b) and not np.array_equal(a, np.arange(50)) and set(a) == set(range(50))
 
 

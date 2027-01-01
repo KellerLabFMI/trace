@@ -242,6 +242,10 @@ def _regular(x, over, step):
 def shift(x, over, by, fill=0):
     """Values moved along an axis by a number of positions. What comes in at the end is the fill."""
     _regular(x, over, "a shift")
+    steps = float(_pure(by, "a shift").values) if isinstance(by, Data) else by
+    by = int(steps)
+    if by != steps:
+        raise Contradiction("a shift needs a whole number of positions")
     values = np.moveaxis(np.full_like(x.values, fill), x.axis(over), 0)
     source, size = np.moveaxis(x.values, x.axis(over), 0), x.about[over].size
     if abs(by) < size:
@@ -398,16 +402,21 @@ def known(condition, message):
         raise Unknown(message)
 
 
-def random_order(x, over, seed):
-    """The values in a random order along an axis, which is the same whenever the seed is the same."""
-    return pick(x, over, Data(np.random.default_rng(seed).permutation(x.about[over].size), [over],
-                              {over: Axis(x.about[over].size, start=0)}))
+def random(over, sizes, seed):
+    """Random numbers from 0 up to, but not including, 1. They are the same whenever the seed is the same."""
+    names, sizes = ([x] if not isinstance(x, list) else x for x in (over, sizes))
+    sizes = [int(v.values) if isinstance(v, Data) else int(v) for v in sizes]
+
+    def flat(x):
+        return [n for part in x for n in flat(part)] if isinstance(x, list) else [x]
+    return Data(np.random.default_rng(flat(seed)).random(sizes), list(names),
+                {name: Axis(size) for name, size in zip(names, sizes)})
 
 
 STEPS = {
     "sum": total, "count": count, "smallest": _extreme((np.min, np.nanmin)), "largest": _extreme((np.max, np.nanmax)),
     "sort": sort, "shift": shift, "recur": recur, "select": select, "pick": pick, "rename": rename,
-    "match": match, "positions": positions, "random_order": random_order, "choose": choose,
+    "match": match, "positions": positions, "random": random, "choose": choose,
     "size": _along("size"), "start": _along("start"), "step": _along("step"),
     "abs": _same_unit(np.abs), "real": _same_unit(np.real), "imaginary": _same_unit(np.imag), "sqrt": root,
     **{n: _function(n, f) for n, f in (("exp", np.exp), ("log", np.log), ("sin", np.sin), ("cos", np.cos),

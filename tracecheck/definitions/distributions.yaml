@@ -1,0 +1,60 @@
+# The share of a distribution that lies beyond a value, computed from sums and products.
+log_gamma:
+  version: 1
+  says: Logarithm of the gamma function of a positive number, from Stirling's series after 15 steps upward.
+  formula: |
+    def log_gamma(x):
+        z = x + 15
+        steps = 0
+        for i in range(15):
+            steps = steps + log(x + i)
+        series = 1 / (12 * z) - 1 / (360 * z ** 3) + 1 / (1260 * z ** 5) - 1 / (1680 * z ** 7)
+        return (z - 0.5) * log(z) - z + log(2 * pi) / 2 + series - steps
+  tested_in: tests/test_statistics.py
+beta_share:
+  version: 1
+  says: The share of a beta distribution with the parameters a and b that lies below x, from its continued fraction.
+  formula: |
+    def beta_share(x, a, b, terms=300):
+        other = x > (a + 1) / (a + b + 2)
+        y = choose(other, 1 - x, x)
+        p = choose(other, b, a)
+        q = choose(other, a, b)
+        rest = 1
+        for i in range(terms):
+            m = terms - 1 - i
+            rest = 1 + (m + 1) * (q - m - 1) * y / ((p + 2 * m + 1) * (p + 2 * m + 2)) / rest
+            rest = 1 - (p + m) * (p + q + m) * y / ((p + 2 * m) * (p + 2 * m + 1)) / rest
+        front = log_gamma(p + q) - log_gamma(p) - log_gamma(q) + p * log(y + 1e-300) + q * log(1 - y)
+        share = exp(front) / p / rest
+        return choose(other, 1 - share, share)
+  tested_in: tests/test_statistics.py
+t_beyond:
+  version: 1
+  says: The share of a t distribution that is at least as far from 0 as t, on both sides together.
+  formula: |
+    def t_beyond(t, degrees):
+        return beta_share(degrees / (degrees + t * t), degrees / 2, 0.5)
+  tested_in: tests/test_statistics.py
+normal_beyond:
+  version: 1
+  says: >
+    The share of a normal distribution that is at least z standard deviations from its mean, on both sides together.
+    Up to 3 from a power series, and above from a continued fraction.
+  formula: |
+    def normal_beyond(z):
+        x = abs(z)
+        near = x < 3
+        small = choose(near, x, 0)
+        term = small
+        inside = small
+        for i in range(60):
+            term = term * small * small / (2 * i + 3)
+            inside = inside + term
+        large = choose(near, 3, x)
+        rest = large
+        for i in range(100):
+            rest = large + (100 - i) / rest
+        height = exp(0 - x * x / 2) * 2 / sqrt(2 * pi)
+        return choose(near, 1 - height * inside, height / rest)
+  tested_in: tests/test_statistics.py
