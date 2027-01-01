@@ -58,3 +58,30 @@ normal_beyond:
         height = exp(0 - x * x / 2) * 2 / sqrt(2 * pi)
         return choose(near, 1 - height * inside, height / rest)
   tested_in: tests/test_statistics.py
+normal_at:
+  version: 1
+  says: >
+    How many standard deviations from its mean a normal distribution has a stated share beyond it, on both sides
+    together (the inverse of normal_beyond), for shares down to 1e-300.
+  formula: |
+    def normal_at(share):
+        low = choose(share == share, 0, 0)
+        high = low + 40
+        for i in range(60):
+            middle = (low + high) / 2
+            far = normal_beyond(middle) < share
+            high = choose(far, middle, high)
+            low = choose(far, low, middle)
+        return (low + high) / 2
+  tested_in: tests/test_statistics.py
+signed_z:
+  version: 1
+  says: >
+    A two-sided p value as a number of standard deviations: positive where a ratio is above 1 (e.g., more carriers among
+    cases), otherwise negative. This is also the z value of the one-sided p in the direction of a ratio above 1.
+    It is missing where the p value or the ratio is missing.
+  formula: |
+    def signed_z(p, ratio):
+        z = normal_at(choose(p < 1e-300, 1e-300, p))
+        return choose((p == p) & (ratio == ratio), choose(ratio > 1, z, 0 - z), p - ratio)
+  tested_in: tests/test_statistics.py

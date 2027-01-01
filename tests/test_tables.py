@@ -33,6 +33,8 @@ def test_the_genes_of_two_tables_are_matched_by_name():
     assert apply("in_order_of", x=y, over="gene", other=both).values.tolist() == [10, 30]
     with pytest.raises(Missing, match="gene b"):
         apply("in_order_of", x=y, over="gene", other=x)
+    found = apply("in_order_of", x=y, over="gene", other=x, absent_is_missing=True)
+    assert found.values == pytest.approx([10, np.nan, 30], nan_ok=True)
 
 
 def test_missing_values_can_count_as_a_stated_value():
@@ -47,6 +49,18 @@ def test_bins_agree_with_numpy():
     other = table(RANDOM.integers(0, 3, 500))
     crossed = apply("crossed_bins", sorts=[found, other], over="gene").values
     assert np.array_equal(crossed, found.values * 3 + other.values)
+
+
+def test_missing_values_can_have_a_bin_of_their_own():
+    x = np.r_[RANDOM.random(90), np.full(10, np.nan)]
+    found = apply("quantile_bin", x=table(x), over="gene", bins=3, missing_apart=True).values
+    assert np.bincount(found.astype(int)).tolist() == [30, 30, 30, 10] and (found[90:] == 3).all()
+
+
+def test_the_value_of_the_smaller_one():
+    first, second = table([0.1, 0.5, np.nan, 0.2]), table([0.3, 0.2, 0.9, 0.2])
+    found = apply("of_smaller", values=[table([1, 2, 3, 4]), table([5, 6, 7, 8])], by=[first, second])
+    assert found.values.tolist() == [1, 6, 7, 4]
 
 
 def test_corrections_for_many_tests_agree_with_scipy():

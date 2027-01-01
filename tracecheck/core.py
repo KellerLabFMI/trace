@@ -350,17 +350,21 @@ def rename(x, old, new):
                    about={new if n == old else n: a for n, a in x.about.items()})
 
 
-def match(x, over, like):
-    """Values in the order of the labels of other data. Every label has to occur once."""
+def match(x, over, like, absent_is_missing=False):
+    """Values in the order of the labels of other data. Every label has to occur once, or not at all if that is allowed."""
     x.axis(over), like.axis(over)
     own, wanted = list(x.about[over].labels or []), list(like.about[over].labels or [])
     if not own or len(set(own)) < len(own):
         raise Unknown(f"the labels along {over} are missing or occur several times")
     place = {label: i for i, label in enumerate(own)}
     absent = [label for label in wanted if label not in place]
-    if absent or not wanted:
+    if not wanted or absent and (not absent_is_missing or len(absent) == len(wanted)):
         raise Missing(f"values for {over} {', '.join(map(str, absent[:5]))}")
-    return pick(x, over, Data(np.array([place[w] for w in wanted]), [over], {over: like.about[over]}))
+    y = pick(x, over, Data(np.array([place.get(w, 0) for w in wanted]), [over], {over: like.about[over]}))
+    if not absent:
+        return y
+    there = np.array([w in place for w in wanted]).reshape([-1 if n == over else 1 for n in y.axes])
+    return replace(y, values=np.where(there, y.values, np.nan))
 
 
 def occurs(x, over, like):

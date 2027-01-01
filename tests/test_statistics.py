@@ -40,6 +40,18 @@ def test_normal_distribution(z):
     assert number("normal_beyond", z) == pytest.approx(2 * stats.norm.sf(abs(z)), rel=1e-11)
 
 
+@pytest.mark.parametrize("p", [1, 0.999, 0.4, 0.0027, 1e-9, 1e-200])
+def test_signed_z_is_the_z_of_the_one_sided_p(p):
+    above, below = (number("signed_z", p, ratio) for ratio in (1.3, 0.7))
+    assert above == pytest.approx(stats.norm.isf(p / 2), rel=1e-9, abs=1e-9)
+    assert below == pytest.approx(stats.norm.isf(1 - p / 2) if p > 1e-9 else -above, rel=1e-9, abs=1e-9)
+
+
+def test_signed_z_needs_both_values():
+    assert np.isnan(number("signed_z", np.nan, 2)) and np.isnan(number("signed_z", 0.1, np.nan))
+    assert number("signed_z", 0.05, np.inf) == pytest.approx(1.959964, rel=1e-6)
+
+
 @pytest.mark.parametrize("n, m", [(3, 5), (12, 9), (70, 80)])
 def test_t_tests(n, m):
     random = np.random.default_rng(n)

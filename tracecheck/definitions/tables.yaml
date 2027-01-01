@@ -11,10 +11,12 @@ in_common:
   tested_in: tests/test_tables.py
 in_order_of:
   version: 1
-  says: The same values in the order of the members of other data. Every member of the other data has to occur once.
+  says: >
+    The same values in the order of the members of other data. Every member of the other data has to occur once. With
+    "absent_is_missing", members that do not occur have a missing value.
   formula: |
-    def in_order_of(x, over, other):
-        return match(x, over, other)
+    def in_order_of(x, over, other, absent_is_missing=False):
+        return match(x, over, other, absent_is_missing)
   tested_in: tests/test_tables.py
 keep_where:
   version: 1
@@ -99,6 +101,24 @@ number_of:
         return sum(x, over)
   examples:
     - {given: {x: {axes: [gene], values: [1, 0, 1]}, over: gene}, gives: 2}
+difference:
+  version: 1
+  says: The second of two values minus the first, e.g. an end minus a start.
+  formula: |
+    def difference(first, second):
+        return second - first
+  examples:
+    - {given: {first: {axes: [gene], values: [1, 5]}, second: {axes: [gene], values: [4, 5]}}, gives: [3, 0]}
+of_smaller:
+  version: 1
+  says: >
+    One of two values per member: the one that belongs to the smaller one of two other values, e.g. the odds ratio of the
+    test with the smaller p value. If both are equal, it is the first value, and if the
+    first of the others is missing, it is the second.
+  formula: |
+    def of_smaller(values, by):
+        return choose((by[1] < by[0]) | (by[0] != by[0]), values[1], values[0])
+  tested_in: tests/test_tables.py
 log_plus_one:
   version: 1
   says: The natural logarithm of 1 plus the value.
@@ -111,9 +131,17 @@ quantile_bin:
   version: 1
   says: >
     The bin of every value, counted from 0, after the values are divided at their quantiles into bins with about the
-    same number of members. Equal values are in the same bin. "scaled" gives numbers from 0 to 1 instead.
+    same number of members. Equal values are in the same bin. "scaled" gives numbers from 0 to 1 instead. With
+    "missing_apart", members with a missing value are left out of the quantiles, and have a bin of their own.
   formula: |
-    def quantile_bin(x, over, bins, scaled=False):
+    def quantile_bin(x, over, bins, scaled=False, missing_apart=False):
+        if missing_apart:
+            known(not scaled, "a bin for missing values has no place on a scale from 0 to 1")
+            own = select(x, x == x)
+            found = choose(x == x, 0, bins)
+            for i in range(bins - 1):
+                found = found + choose(x > quantile(own, over, (i + 1) / bins), 1, 0)
+            return found
         found = choose(x == x, 0, 0)
         for i in range(bins - 1):
             found = found + (x > quantile(x, over, (i + 1) / bins))
