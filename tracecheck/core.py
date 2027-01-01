@@ -363,6 +363,15 @@ def match(x, over, like):
     return pick(x, over, Data(np.array([place[w] for w in wanted]), [over], {over: like.about[over]}))
 
 
+def occurs(x, over, like):
+    """Whether every label along an axis also occurs in other data, e.g. the genes that both datasets contain."""
+    x.axis(over), like.axis(over)
+    own, other = list(x.about[over].labels or []), set(like.about[over].labels or [])
+    if not own or not other:
+        raise Unknown(f"the labels along {over} are missing")
+    return Data(np.array([label in other for label in own]), [over], {over: x.about[over]})
+
+
 def positions(first, last, over, start=0, step=None):
     """The whole numbers from first up to, but not including, last, along a new axis."""
     first, last = (int(v.values) if isinstance(v, Data) else int(v) for v in (first, last))
@@ -416,7 +425,7 @@ def random(over, sizes, seed):
 STEPS = {
     "sum": total, "count": count, "smallest": _extreme((np.min, np.nanmin)), "largest": _extreme((np.max, np.nanmax)),
     "sort": sort, "shift": shift, "recur": recur, "select": select, "pick": pick, "rename": rename,
-    "match": match, "positions": positions, "random": random, "choose": choose,
+    "match": match, "occurs": occurs, "positions": positions, "random": random, "choose": choose,
     "size": _along("size"), "start": _along("start"), "step": _along("step"),
     "abs": _same_unit(np.abs), "real": _same_unit(np.real), "imaginary": _same_unit(np.imag), "sqrt": root,
     **{n: _function(n, f) for n, f in (("exp", np.exp), ("log", np.log), ("sin", np.sin), ("cos", np.cos),

@@ -89,6 +89,8 @@ A claim states, for one panel of a figure:
 
 **C5.** If there are missing values, the claim states how they are treated (`missing: skip` leaves them out of averages).
 
+**C6. Tables.** A figure can also rest on tables, e.g. one value per gene and cell type, possibly from several datasets. Such a claim lists its datasets and names the variables it uses and the result of every step. A later step refers to them with `$name`. There are no groups of observations. A test that treats the members of an axis as independent (e.g., genes) is listed in the report, next to what the dataset states about them.
+
 A made-up example:
 
 ```yaml
@@ -122,6 +124,31 @@ written_by: {name: made-up person, saw_code: false}
 ```
 
 This claim and its data are in the folder `examples`. `labels` traces the words of the text to meanings (K5), `states` repeats what the text concludes, and `result` can contain `n`, `mean`, `median`, `sem`, `value`, and `change` for groups and units, as well as `statistic` and `p`.
+
+A made-up example of a claim about tables (the entries `labels`, `tolerance`, and `written_by` are left out here):
+
+```yaml
+trace: 0.3
+panel: 1A
+datasets:
+  genes: {id: example-0002, version: 1}
+  atlas: {id: example-0003, version: 1}
+use:
+  p: {dataset: genes, variable: risk}
+  n: {dataset: genes, variable: length}
+  e: {dataset: atlas, variable: expression, axes: {type: {class: neuron}}}
+steps:
+  - specific: {share: {x: $e, over: type}}
+  - both: {in_common: {x: $specific, over: gene, others: [$p]}}
+  - risk: {in_order_of: {x: $p, over: gene, other: $both}}
+  - hit: {passes_fdr: {p: $risk, over: gene, rate: 0.05}}
+  - length: {in_order_of: {x: $n, over: gene, other: $both}}
+  - groups: {quantile_bin: {x: $length, over: gene, bins: 10}}
+  - set: {matched_sets: {x: $both, in_set: $hit, bins: $groups, over: gene, repetitions: 10000, seed: 0}}
+text: The risk genes are more specific to type A than random genes of similar length.
+states: [{larger: set.fold.type A, than: 1}]
+result: {set.fold.type A: 1.5, set.p.type A: 0.002}
+```
 
 ## 5. The checker
 
@@ -181,6 +208,7 @@ A check should run every time a result is recorded for others to rely on, not on
 ## 9. Open questions
 
 1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
-2. Can one claim use several datasets?
+2. Claims about tables can use several datasets (C6). Should claims about recordings as well?
 3. How is an image or an example trace checked, where there is no single number to compare?
-4. Which basic steps are missing? The present ones are sufficient for averages, variance, baselines, windows around events, Butterworth and elliptic filters, correlations, linear regression, t and rank tests, and hierarchical bootstraps. Not yet tried are clustering, mixed models, and images. Tests for every time point and comparisons of more than two groups need a change to the form of the claim.
+4. Which basic steps are missing? The present ones are sufficient for averages, variance, baselines, windows around events, Butterworth and elliptic filters, correlations, linear regression, t and rank tests, and hierarchical bootstraps. Not yet tried are clustering, mixed models, and images. Tests for every time point and comparisons of more than two groups of recordings need a change to the form of the claim.
+5. When members of an axis depend on each other (e.g., neighboring genes), at which point does a test that treats them as independent become "inconsistent"? At present, the report only lists it.

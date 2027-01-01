@@ -1,0 +1,194 @@
+# Tables, e.g. one value per gene and cell type: matching, shares, bins, corrections for many tests, and resampling.
+in_common:
+  version: 1
+  says: The values of those members of an axis that also occur in all the other data.
+  formula: |
+    def in_common(x, over, others):
+        y = x
+        for other in others:
+            y = select(y, occurs(y, over, other))
+        return y
+  tested_in: tests/test_tables.py
+in_order_of:
+  version: 1
+  says: The same values in the order of the members of other data. Every member of the other data has to occur once.
+  formula: |
+    def in_order_of(x, over, other):
+        return match(x, over, other)
+  tested_in: tests/test_tables.py
+keep_where:
+  version: 1
+  says: The values of those members of an axis for which another value lies within stated limits (the limits included).
+  formula: |
+    def keep_where(x, by, at_least=None, at_most=None, unit="1"):
+        known(at_least is not None or at_most is not None, "keep_where needs at_least or at_most")
+        y = x
+        z = by
+        if at_least is not None:
+            y = select(y, z >= quantity(at_least, unit))
+            z = select(z, z >= quantity(at_least, unit))
+        if at_most is not None:
+            y = select(y, z <= quantity(at_most, unit))
+        return y
+  examples:
+    - given: {x: {axes: [gene], values: [5, 6, 7]}, by: {axes: [gene], values: [1, 2, 3]}, at_least: 2}
+      gives: [6, 7]
+highest:
+  version: 1
+  says: The largest value along an axis.
+  formula: |
+    def highest(x, over):
+        return largest(x, over)
+  examples:
+    - {given: {x: {axes: [gene, type], values: [[1, 4], [3, 2]]}, over: type}, gives: [4, 3]}
+share:
+  version: 1
+  says: Every value divided by the sum of all values along an axis, e.g. how specific a gene is to each cell type.
+  formula: |
+    def share(x, over):
+        return x / sum(x, over)
+  examples:
+    - {given: {x: {axes: [gene, type], values: [[1, 3], [2, 2]]}, over: type}, gives: [[0.25, 0.75], [0.5, 0.5]]}
+average_of:
+  version: 1
+  says: The mean of several tables with the same members, every table with the same weight.
+  formula: |
+    def average_of(tables):
+        total = tables[0]
+        number = 0
+        for table in tables:
+            number += 1
+            if number > 1:
+                total = total + table
+        return total / number
+  examples:
+    - given: {tables: [2, 4, 9]}
+      gives: 5
+log_plus_one:
+  version: 1
+  says: The natural logarithm of 1 plus the value.
+  formula: |
+    def log_plus_one(x):
+        return log(1 + x)
+  examples:
+    - {given: {x: {axes: [gene], values: [0, 0]}}, gives: [0, 0]}
+quantile_bin:
+  version: 1
+  says: >
+    The bin of every value, counted from 0, after the values are divided at their quantiles into bins with about the
+    same number of members. Equal values are in the same bin. "scaled" gives numbers from 0 to 1 instead.
+  formula: |
+    def quantile_bin(x, over, bins, scaled=False):
+        found = choose(x == x, 0, 0)
+        for i in range(bins - 1):
+            found = found + (x > quantile(x, over, (i + 1) / bins))
+        return found / (bins - 1) if scaled else found
+  examples:
+    - {given: {x: {axes: [gene], values: [5, 1, 3, 2, 4, 6]}, over: gene, bins: 3}, gives: [2, 0, 1, 0, 1, 2]}
+crossed_bins:
+  version: 1
+  says: One number for every combination of several sorts of bins.
+  formula: |
+    def crossed_bins(sorts, over):
+        found = 0
+        for bins in sorts:
+            found = found * (largest(bins, over) + 1) + bins
+        return found
+  tested_in: tests/test_tables.py
+benjamini_hochberg:
+  version: 1
+  says: >
+    The smallest false discovery rate at which each of several tests is significant (Benjamini and Hochberg, 1995),
+    for up to 5,000 tests.
+  independent: over
+  formula: |
+    def benjamini_hochberg(p, over):
+        n = size(p, over)
+        known(n <= 5000, "benjamini_hochberg is made for up to 5,000 tests. For more, use passes_fdr")
+        other = rename(p, over, "other")
+        rate = p * n / sum(other <= p, "other")
+        found = smallest(choose(rename(p, over, "other") >= p, rename(rate, over, "other"), 1), "other")
+        return choose(found < 1, found, 1)
+  tested_in: tests/test_tables.py
+passes_fdr:
+  version: 1
+  says: 1 for every test that is significant at a stated false discovery rate (Benjamini and Hochberg, 1995), otherwise 0.
+  independent: over
+  formula: |
+    def passes_fdr(p, over, rate):
+        z = sort(p, over)
+        n = size(p, over)
+        limit = largest(choose(z <= rate * (positions(0, n, over) + 1) / n, z, -1), over)
+        return choose(p <= limit, 1, 0)
+  tested_in: tests/test_tables.py
+bonferroni:
+  version: 1
+  says: Every p value times the number of tests, and at most 1.
+  formula: |
+    def bonferroni(p, over):
+        q = p * size(p, over)
+        return choose(q < 1, q, 1)
+  examples:
+    - {given: {p: {axes: [gene], values: [0.1, 0.5]}, over: gene}, gives: [0.2, 1]}
+matched_sets:
+  version: 1
+  says: >
+    The mean of a set of members (those with in_set 1), compared with random sets that have as many members in every
+    bin. Random sets are drawn without replacement from all members. fold is the mean divided by the mean of the random
+    sets, and p the share of random sets with a mean at least as large (both numbers increased by 1). The number of
+    repetitions has to be a multiple of 250.
+  independent: over
+  gives: [mean, expected, fold, p]
+  formula: |
+    def matched_sets(x, in_set, bins, over, repetitions, seed):
+        number = sum(in_set, over)
+        found = sum(x * in_set, over) / number
+        bin = positions(0, largest(bins, over) + 1, "bin")
+        inside = bins == bin
+        wanted = sum(inside * in_set, over)
+        before = sum(choose(rename(bin, "bin", "other") < bin, rename(sum(inside + 0, over), "bin", "other"), 0), "other")
+        n = size(bins, over)
+        place = positions(0, n, "place")
+        own = rename(sort(bins, over), over, "place")
+        taken = place - pick(before, "bin", own) < pick(wanted, "bin", own)
+        higher = 0
+        total = 0
+        for i in range(repetitions / 250):
+            key = bins + random(["repetition", over], [250, n], [seed, i])
+            order = rename(sort(positions(0, n, over), over, key), over, "place")
+            drawn = sum(pick(x, over, select(order, taken)), "place") / number
+            higher = higher + sum(drawn >= found, "repetition")
+            total = total + sum(drawn, "repetition")
+        expected = total / repetitions
+        return [found, expected, found / expected, (higher + 1) / (repetitions + 1)]
+  tested_in: tests/test_tables.py
+shuffled_slope:
+  version: 1
+  says: >
+    The coefficient of x in a linear regression of y on x and further variables, compared with the coefficients after y
+    is shuffled among the members of the same bin. corrected is the coefficient minus the mean of the shuffled ones, z
+    is corrected divided by their standard deviation, and p the share of shuffled coefficients that are at least as
+    large (both numbers increased by 1). The number of repetitions has to be a multiple of 250.
+  independent: over
+  gives: [coefficient, expected, corrected, z, p]
+  formula: |
+    def shuffled_slope(y, x, over, bins, repetitions, seed, others=[]):
+        own = residual(x, others, over)
+        weight = own / sum(own * own, over)
+        found = sum(y * weight, over)
+        ordered = sort(weight, over, bins)
+        n = size(bins, over)
+        higher = 0
+        total = 0
+        squares = 0
+        for i in range(repetitions / 250):
+            key = bins + random(["repetition", over], [250, n], [seed, i])
+            slopes = sum(sort(y, over, key) * ordered, over)
+            higher = higher + sum(slopes >= found, "repetition")
+            total = total + sum(slopes, "repetition")
+            squares = squares + sum(slopes * slopes, "repetition")
+        expected = total / repetitions
+        spread = sqrt((squares - repetitions * expected * expected) / (repetitions - 1))
+        corrected = found - expected
+        return [found, expected, corrected, corrected / spread, (higher + 1) / (repetitions + 1)]
+  tested_in: tests/test_tables.py

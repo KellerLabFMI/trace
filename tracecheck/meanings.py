@@ -29,16 +29,23 @@ class Ambiguous(Exception):
 class Meanings:
     """The description given by a loader, read under one interpretation."""
 
-    def __init__(self, description, choice=None):
+    def __init__(self, description, choice=None, place=""):
         self.description = description
         self.choice = dict(choice or {})
         self.used = {}
+        self.place = place
+
+    def part(self, name):
+        """The meanings of one of several datasets. What is used of them is recorded here."""
+        own = Meanings(self.description[name], place=f"{self.place}{name}.")
+        own.choice, own.used = self.choice, self.used
+        return own
 
     def _node(self, keys):
         node = self.description
         for key in keys:
             if not isinstance(node, dict) or key not in node:
-                raise Missing(".".join(map(str, keys)))
+                raise Missing(self.place + ".".join(map(str, keys)))
             node = node[key]
         return node
 
@@ -57,7 +64,7 @@ class Meanings:
 
     def get(self, *keys):
         """The value of a meaning. It is recorded as relied on."""
-        path = ".".join(map(str, keys))
+        path = self.place + ".".join(map(str, keys))
         node = self._node(keys)
         if not isinstance(node, dict) or not ({"value", "any_of"} & set(node)):
             raise Missing(path)
@@ -72,13 +79,13 @@ class Meanings:
 
     def observation(self, name, prop):
         """A property of an observation. Source and confirmation are stated once per property."""
-        path = f"observations.{name}.{prop}"
+        path = f"{self.place}observations.{name}.{prop}"
         node = self._node(("observations", name, prop))
         about = self.plain("properties", prop, default={})
         node = node if isinstance(node, dict) else {"value": node}
         return self._value(path, node, node.get("source", about.get("source")),
                            node.get("confirmed_by", about.get("confirmed_by")),
-                           record=f"observations.*.{prop}")
+                           record=f"{self.place}observations.*.{prop}")
 
     def _value(self, path, node, source, confirmed_by, record=None):
         if "any_of" in node:
