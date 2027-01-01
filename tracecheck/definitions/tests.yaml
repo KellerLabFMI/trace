@@ -1,0 +1,187 @@
+# Tests of the difference between two groups, all two-sided. The values of a and b run along the axis "over" (the unit
+# of the statistics), and a is the reference. "compares" says whether both groups need the same units (paired) or
+# different ones (unpaired), and "gives" names the numbers that the formula returns.
+paired t:
+  version: 1
+  called: paired_t
+  says: The mean change, divided by its standard error, in units of a t distribution.
+  compares: paired
+  gives: [statistic, p]
+  formula: |
+    def paired_t(a, b, over):
+        change = b - a
+        error = standard_error(change, over)
+        require(error > 0, "a t-test needs changes that differ between the units")
+        t = mean(change, over) / error
+        return [t, t_beyond(t, count(change, over) - 1)]
+  tested_in: tests/test_statistics.py
+unpaired t:
+  version: 1
+  called: unpaired_t
+  says: The difference between the means, divided by its standard error. Both groups have the same variance.
+  compares: unpaired
+  gives: [statistic, p]
+  formula: |
+    def unpaired_t(a, b, over):
+        n = count(a, over)
+        m = count(b, over)
+        common = (variance(a, over) * (n - 1) + variance(b, over) * (m - 1)) / (n + m - 2)
+        require(common > 0, "a t-test needs values that differ between the units")
+        t = (mean(b, over) - mean(a, over)) / sqrt(common * (1 / n + 1 / m))
+        return [t, t_beyond(t, n + m - 2)]
+  tested_in: tests/test_statistics.py
+welch t:
+  version: 1
+  called: welch_t
+  says: The difference between the means, divided by its standard error. Every group has its own variance.
+  compares: unpaired
+  gives: [statistic, p]
+  formula: |
+    def welch_t(a, b, over):
+        v = variance(a, over) / count(a, over)
+        w = variance(b, over) / count(b, over)
+        require(v + w > 0, "a t-test needs values that differ between the units")
+        t = (mean(b, over) - mean(a, over)) / sqrt(v + w)
+        degrees = (v + w) ** 2 / (v ** 2 / (count(a, over) - 1) + w ** 2 / (count(b, over) - 1))
+        return [t, t_beyond(t, degrees)]
+  tested_in: tests/test_statistics.py
+rank:
+  version: 1
+  says: The place of every value among all values, counted from 1. Equal values share the mean of their places.
+  formula: |
+    def rank(x, over):
+        other = rename(x, over, "other")
+        return sum(other < x, "other") + (sum(other == x, "other") + 1) / 2
+  examples:
+    - {given: {x: {axes: [cell], values: [5, 1, 5, 9]}, over: cell}, gives: [2.5, 1, 2.5, 4]}
+both_sides:
+  version: 1
+  says: Twice the smaller share of all equally likely sums that are at most, or at least, as large as the one found.
+  formula: |
+    def both_sides(ways, found):
+        place = positions(0, size(ways, "sum"), "sum", 0, 1)
+        below = sum(choose(place <= found, ways, 0), "sum") / sum(ways, "sum")
+        above = sum(choose(place >= found, ways, 0), "sum") / sum(ways, "sum")
+        p = 2 * (below if below < above else above)
+        return p if p < 1 else p / p
+  tested_in: tests/test_statistics.py
+signed rank:
+  version: 1
+  called: signed_rank
+  says: >
+    Wilcoxon signed-rank test. The changes are ranked by their size, changes of 0 are left out, and the statistic is
+    the smaller of the two sums of ranks. With up to 50 changes, p comes from all combinations of signs, and
+    otherwise from a normal distribution. "exact" chooses one of the two.
+  compares: paired
+  gives: [statistic, p]
+  formula: |
+    def signed_rank(a, b, over, exact=None):
+        change = b - a
+        change = select(change, change != 0)
+        r = rank(abs(change), over)
+        up = sum(choose(change > 0, r, 0), over)
+        down = sum(choose(change < 0, r, 0), over)
+        smaller = up if up < down else down
+        n = size(change, over)
+        if exact is None:
+            exact = n <= 50
+        if exact:
+            ways = (positions(0, n * (n + 1) + 1, "sum", 0, 1) == 0) + 0.0
+            for i in range(n):
+                ways = ways + shift(ways, "sum", 2 * pick(r, over, i))
+            return [smaller, both_sides(ways, 2 * up)]
+        return [smaller, normal_beyond((up - down) / sqrt(sum(r * r, over)))]
+  tested_in: tests/test_statistics.py
+rank sum:
+  version: 1
+  called: rank_sum
+  says: >
+    Wilcoxon rank-sum test (Mann-Whitney U test). The statistic is the number of pairs in which the value of the
+    second group is the larger one, and equal values count half. With up to 50 values, p comes from all ways to
+    divide the values into two groups, and otherwise from a normal distribution with a continuity correction.
+    "exact" chooses one of the two.
+  compares: unpaired
+  gives: [statistic, p]
+  formula: |
+    def rank_sum(a, b, over, exact=None):
+        n = size(a, over)
+        m = size(b, over)
+        x = rename(a, over, "first")
+        y = rename(b, over, "second")
+        wins = sum(x < y, "first") + sum(x == y, "first") / 2
+        losses = sum(y < x, "second") + sum(x == y, "second") / 2
+        ranks = [losses + rank(x, "first"), wins + rank(y, "second")]
+        found = sum(wins, "second")
+        if exact is None:
+            exact = n + m <= 50
+        if exact:
+            ways = (positions(0, (n + m) * (n + m + 1) + 1, "sum", 0, 1) == 0) & (positions(0, m + 1, "chosen", 0, 1) == 0)
+            ways = ways + 0.0
+            for i in range(n):
+                ways = ways + shift(shift(ways, "chosen", 1), "sum", 2 * pick(ranks[0], "first", i))
+            for i in range(m):
+                ways = ways + shift(shift(ways, "chosen", 1), "sum", 2 * pick(ranks[1], "second", i))
+            return [found, both_sides(pick(ways, "chosen", m), 2 * sum(ranks[1], "second"))]
+        middle = (n + m + 1) / 2
+        spread = sum((ranks[0] - middle) ** 2, "first") + sum((ranks[1] - middle) ** 2, "second")
+        away = abs(found - n * m / 2) - 0.5
+        return [found, normal_beyond((away if away > 0 else 0 * away) / sqrt(spread * n * m / ((n + m) * (n + m - 1))))]
+  tested_in: tests/test_statistics.py
+resampled_mean:
+  version: 1
+  says: >
+    Mean of all values after clusters are drawn with replacement, and then values within every drawn cluster, for a
+    number of repetitions. The values are sorted by cluster, and sizes states how many every cluster has.
+  formula: |
+    def resampled_mean(x, over, sizes, repetitions, seed):
+        clusters = size(sizes, "cluster")
+        before = recur(sizes, "cluster", [1], [1]) - sizes
+        most = largest(sizes, "cluster")
+        total = 0
+        number = 0
+        for i in range(clusters):
+            chosen = floor(random("repetition", repetitions, [seed, i, 0]) * clusters)
+            own = pick(sizes, "cluster", chosen)
+            place = floor(random(["repetition", "draw"], [repetitions, most], [seed, i, 1]) * own)
+            drawn = pick(x, over, pick(before, "cluster", chosen) + place)
+            total = total + sum(choose(positions(0, most, "draw") < own, drawn, 0), "draw")
+            number = number + own
+        return total / number
+  tested_in: tests/test_nested.py
+hierarchical bootstrap:
+  version: 1
+  called: hierarchical_bootstrap
+  says: >
+    The difference between the means of two groups of clusters, e.g. of cells in animals. Both groups are resampled
+    independently. p is twice the smaller share of differences on one side of 0, but at least 1 / repetitions.
+  compares: unpaired
+  nested: true
+  gives: [p, ci_low, ci_high, "bootstrap_sd.{a}", "bootstrap_sd.{b}"]
+  formula: |
+    def hierarchical_bootstrap(a, b, over, sizes, repetitions, seed=0):
+        x = resampled_mean(a, over, sizes[0], repetitions, [seed, 0])
+        y = resampled_mean(b, over, sizes[1], repetitions, [seed, 1])
+        return share_beyond_zero(y - x, repetitions) + [sqrt(variance(x, "repetition")), sqrt(variance(y, "repetition"))]
+  tested_in: tests/test_nested.py
+paired hierarchical bootstrap:
+  version: 1
+  called: paired_hierarchical_bootstrap
+  says: As the hierarchical bootstrap, but the change of every unit is resampled.
+  compares: paired
+  nested: true
+  gives: [p, ci_low, ci_high]
+  formula: |
+    def paired_hierarchical_bootstrap(a, b, over, sizes, repetitions, seed=0):
+        return share_beyond_zero(resampled_mean(b - a, over, sizes[0], repetitions, [seed, 0]), repetitions)
+  tested_in: tests/test_nested.py
+share_beyond_zero:
+  version: 1
+  says: The p value and the 95% interval of a resampled difference.
+  formula: |
+    def share_beyond_zero(d, repetitions):
+        below = sum(d <= 0, "repetition") / repetitions
+        above = sum(d >= 0, "repetition") / repetitions
+        p = 2 * (below if below < above else above)
+        p = p if p > 1 / repetitions else 0 * p + 1 / repetitions
+        return [p if p < 1 else p / p, quantile(d, "repetition", 0.025), quantile(d, "repetition", 0.975)]
+  tested_in: tests/test_nested.py

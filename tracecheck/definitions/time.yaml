@@ -1,0 +1,128 @@
+# Windows, states, events, and baselines. Times are rounded to the nearest sample.
+window:
+  version: 1
+  says: The samples from the first time up to, but not including, the second time, or to the end if it is null.
+  needs: [axes.time.rate_hz]
+  formula: |
+    def window(x, window_s: s):
+        first = nearest((window_s[0] - start(x, "time")) / step(x, "time"))
+        last = size(x, "time")
+        if window_s[1] is not None:
+            last = nearest((window_s[1] - start(x, "time")) / step(x, "time"))
+        require(first >= 0 and last <= size(x, "time") and last > first, "the window is not inside the data")
+        t = positions(first, last, "time", start(x, "time") + first * step(x, "time"), step(x, "time"))
+        return pick(x, "time", t)
+  examples:
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 2}, window_s: [0.5, 1.5]}, gives: [6, 7]}
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 2}, window_s: [0.5, null]}, gives: [6, 7, 8]}
+keep:
+  version: 1
+  says: Only the samples of a window in time are used from here on.
+  needs: [axes.time.zero]
+  formula: |
+    def keep(x, time_s: s):
+        return mark(window(x, time_s), "keep", like=x)
+  examples:
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 1}, time_s: [2, 4]}, gives: [7, 8]}
+keep_last:
+  version: 1
+  says: Only the last part of every recording is used from here on, e.g. the last of several blocks.
+  formula: |
+    def keep_last(x, duration_s: s):
+        end = start(x, "time") + size(x, "time") * step(x, "time")
+        return mark(window(x, [end - duration_s, end]), "keep", like=x)
+  examples:
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 1}, duration_s: 2}, gives: [7, 8]}
+while:
+  called: during
+  version: 1
+  says: >
+    The samples during a state (e.g., rest). A state is defined by a trace: the samples at which its absolute value
+    is at most a limit, without those closer than a margin to a sample at which it is larger or missing.
+    With "ends", the margin is also left out at the start and at the end of the recording.
+  needs: [axes.time.rate_hz, "states.{state}.trace", "states.{state}.unit", "states.{state}.absolute_at_most",
+          "states.{state}.margin_s"]
+  formula: |
+    def during(x, state, ends=False):
+        trace = read(stated("states", state, "trace"))
+        if has(x, "keep"):
+            trace = window(trace, [start(x, "time"), start(x, "time") + size(x, "time") * step(x, "time")])
+        limit = quantity(stated("states", state, "absolute_at_most"), stated("states", state, "unit"))
+        outside = choose(abs(trace) <= limit, 0, 1)
+        reach = nearest(quantity(stated("states", state, "margin_s"), "s") / step(trace, "time"))
+        near = outside
+        for i in range(reach):
+            near = near + shift(outside, "time", i + 1) + shift(outside, "time", -i - 1)
+        if ends:
+            n = positions(0, size(trace, "time"), "time", start(trace, "time"), step(trace, "time"))
+            near = near + choose((n < reach) | (n >= size(trace, "time") - reach), 1, 0)
+        require(smallest(near, "time") == 0, "a recording has no sample in the state")
+        return mark(select(x, near == 0), "while", like=x)
+  tested_in: tests/test_library.py
+align:
+  version: 1
+  says: A window around every event, along the new axis trial. Time 0 is the sample nearest to the event.
+  needs: [axes.time.rate_hz]
+  formula: |
+    def align(x, to, window_s: s):
+        require(stated("variables", to, "measures") == "event times", "the variable to align to has no event times")
+        events = read(to)
+        events = rename(events, axes(events)[0], "trial")
+        center = nearest((events - start(x, "time")) / step(x, "time"))
+        first = nearest(window_s[0] / step(x, "time"))
+        last = nearest(window_s[1] / step(x, "time"))
+        t = positions(first, last, "time", first * step(x, "time"), step(x, "time"))
+        return mark(pick(x, "time", center + t), "align", like=x)
+  tested_in: tests/test_library.py
+align_to_start:
+  version: 1
+  says: >
+    A window around every start of a state, along the new axis trial. A trace defines the state: the samples at which
+    it is larger than a limit. Time 0 is the first sample of the state. Data that begin in the state (also after "keep")
+    have no start there. With "complete", only the starts with the whole window inside the recording are used.
+  needs: [axes.time.rate_hz, "states.{state}.trace", "states.{state}.unit", "states.{state}.above"]
+  formula: |
+    def align_to_start(x, state, window_s: s, complete=False):
+        trace = read(stated("states", state, "trace"))
+        if has(x, "keep"):
+            trace = window(trace, [start(x, "time"), start(x, "time") + size(x, "time") * step(x, "time")])
+        on = choose(trace > quantity(stated("states", state, "above"), stated("states", state, "unit")), 1, 0)
+        n = positions(0, size(x, "time"), "time", start(x, "time"), step(x, "time"))
+        first = nearest(window_s[0] / step(x, "time"))
+        last = nearest(window_s[1] / step(x, "time"))
+        begins = on - shift(on, "time", 1, 1) == 1
+        if complete:
+            begins = begins & (n + first >= 0) & (n + last <= size(x, "time"))
+        t = positions(first, last, "time", first * step(x, "time"), step(x, "time"))
+        return mark(pick(x, "time", rename(select(n, begins), "time", "trial") + t), "align", like=x)
+  tested_in: tests/test_library.py
+subtract_baseline:
+  version: 1
+  says: The mean over time, or over a window in time, is subtracted.
+  formula: |
+    def subtract_baseline(x, window_s: s = None):
+        return mark(x - mean(x, "time", window_s), "subtract baseline", zero_level=0)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 3, 5, 7], rate_hz: 1}, window_s: [0, 2]}, gives: [-1, 1, 3, 5]}
+divide_by_median:
+  version: 1
+  says: The values are divided by their median over time.
+  formula: |
+    def divide_by_median(x, again=False):
+        require(again or not has(x, "divide"), "the values are already divided by a baseline")
+        require(not has(x, "subtract baseline"), "dividing by a median needs values that are proportional to the signal")
+        return mark(x / median(x, "time"), "divide by median", zero_level=1)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 2, 6], rate_hz: 1}}, gives: [0.5, 1, 3]}
+divide_by_baseline:
+  version: 1
+  says: The values are divided by their mean over time, or over a window in time.
+  formula: |
+    def divide_by_baseline(x, window_s: s = None, again=False):
+        require(again or not has(x, "divide"), "the values are already divided by a baseline")
+        known(zero_level(x) is not None, "zero_level is not stated, but needed to divide by a baseline")
+        require(zero_level(x) == 0 and not has(x, "subtract baseline"),
+                "dividing by a baseline needs values that are proportional to the signal")
+        return mark(x / mean(x, "time", window_s), "divide by baseline", zero_level=1)
+  examples:
+    - {given: {x: {axes: [time], values: [1, 3, 4], rate_hz: 1, zero_level: 0}, window_s: [0, 2]}, gives: [0.5, 1.5, 2]}

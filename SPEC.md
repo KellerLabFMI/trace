@@ -33,6 +33,8 @@ Version 0.2, draft, 2026-12-31. Nothing here is final. "Must" marks a requiremen
 
 **D5. Conditions.** For every observation it is stated which condition it belongs to. A condition must not be implied by the order of recordings or by a file name.
 
+**D5a. States.** Where only part of a recording is used because of what happened during it (e.g., quiet rest), it is stated how this state is defined: from which trace, with which limit and unit, and with which margin.
+
 **D6. Time.** Where time matters, the unit and the zero point are stated. If times are sample numbers, the sampling rate they refer to is stated as well, for every recording if it can differ. Variables that share a time axis have the same rate and length, unless one of them states its own rate.
 
 **D7. Gaps.** Missing values are marked as missing. Excluded observations are listed with the reason.
@@ -71,13 +73,13 @@ A claim states, for one panel of a figure:
 
 1. the dataset, with identifier and version,
 2. the observations used, selected by condition and not by position,
-3. the operations, in order,
+3. the steps, in order, and whether several recordings of a unit are averaged after these steps or joined before one of them,
 4. the unit of statistics (e.g., the animal) and the test,
 5. the text of the panel and its legend,
 6. the result, as numbers, and
 7. the tolerance within which the recomputed numbers have to agree.
 
-**C1.** A claim contains no code. It uses only operations that the checker knows.
+**C1.** A claim contains no code. It uses only definitions from the library.
 
 **C2.** A claim is written from the figure and its legend, and not from the analysis code. Otherwise it would carry over the assumptions that Trace is meant to test. The claim states who or what wrote it, and whether they had seen the code.
 
@@ -86,6 +88,8 @@ A claim states, for one panel of a figure:
 **C4.** Where chance is involved (e.g., a bootstrap), the claim states the number of repetitions, and the tolerance accounts for it. The checker always draws the same random numbers.
 
 **C5.** If there are missing values, the claim states how they are treated (`missing: skip` leaves them out of averages).
+
+**C6. Tables.** A figure can also rest on tables, e.g. one value per gene and cell type, possibly from several datasets. Such a claim lists its datasets and names the variables it uses and the result of every step. A later step refers to them with `$name`. There are no groups of observations. A test that treats the members of an axis as independent (e.g., genes) is listed in the report, next to what the dataset states about them.
 
 A made-up example:
 
@@ -121,17 +125,44 @@ written_by: {name: made-up person, saw_code: false}
 
 This claim and its data are in the folder `examples`. `labels` traces the words of the text to meanings (K5), `states` repeats what the text concludes, and `result` can contain `n`, `mean`, `median`, `sem`, `value`, and `change` for groups and units, as well as `statistic` and `p`.
 
+A made-up example of a claim about tables (the entries `labels`, `tolerance`, and `written_by` are left out here):
+
+```yaml
+trace: 0.3
+panel: 1A
+datasets:
+  genes: {id: example-0002, version: 1}
+  atlas: {id: example-0003, version: 1}
+use:
+  p: {dataset: genes, variable: risk}
+  n: {dataset: genes, variable: length}
+  e: {dataset: atlas, variable: expression, axes: {type: {class: neuron}}}
+steps:
+  - specific: {share: {x: $e, over: type}}
+  - both: {in_common: {x: $specific, over: gene, others: [$p]}}
+  - risk: {in_order_of: {x: $p, over: gene, other: $both}}
+  - hit: {passes_fdr: {p: $risk, over: gene, rate: 0.05}}
+  - length: {in_order_of: {x: $n, over: gene, other: $both}}
+  - groups: {quantile_bin: {x: $length, over: gene, bins: 10}}
+  - set: {matched_sets: {x: $both, in_set: $hit, bins: $groups, over: gene, repetitions: 10000, seed: 0}}
+text: The risk genes are more specific to type A than random genes of similar length.
+states: [{larger: set.fold.type A, than: 1}]
+result: {set.fold.type A: 1.5, set.p.type A: 0.002}
+```
+
 ## 5. The checker
 
 The checker is one fixed program. It does not change from figure to figure.
 
-**K1. Small core.** The core contains a small number of basic operations: select, align to an event, arithmetic, filter, average, correlate, and a few statistical tests. Each has a written definition and tests with known answers.
+**K1. Small core.** The core contains only basic steps: read a variable or a stated meaning; arithmetic, comparison, and simple functions; select, pick, and match values by position, property, or label; sum, count, smallest, and largest value along an axis; sort; shift; a recursion along an axis; and random numbers with a stated start value. A step is added only if something cannot be expressed with those that exist. Names of analyses (e.g., mean, filter, or correlation) do not occur in the core.
 
-**K2. Definitions on top.** Everything else (e.g., a particular normalization) is defined in terms of the core operations. The library of definitions can grow without a change to the core.
+**K2. Definitions on top.** Everything else is a definition, i.e., a named combination of basic steps and of other definitions. A definition states its version, one sentence that says what it computes, its formula, examples with known answers or the test that compares it with an independent computation, and who confirmed it. A formula can use nothing but basic steps and definitions, and always ends. Definitions of general use belong to Trace, and those of one lab to that lab. The library can thus grow without a change to the core, and an unknown analysis is a definition that has yet to be written, and not a limit of the checker.
 
-**K3. Rules for meanings.** Before it computes anything, the checker tests whether each operation is allowed for the stated meanings. For example, two variables with different units cannot be averaged, a normalized variable cannot be normalized again without saying so, a paired test needs pairs, and cells of the same animal are not independent animals.
+A definition is written from the figure, its legend, and the methods, and not from the analysis code. Otherwise the check repeats the code. The statistical tests are definitions as well. They state whether they need the same or different units in the two groups, and the checker tests this.
 
-These rules are part of the checker itself. Trace takes the idea of a small trusted core from proof assistants such as Lean, but does not use or require one.
+**K3. Rules for meanings.** Before it computes anything, the checker tests whether each step is allowed for the stated meanings. For example, two variables with different units cannot be averaged, a normalized variable cannot be normalized again without saying so, a paired test needs pairs, and cells of the same animal are not independent animals.
+
+Rules about units, axes, labels, missing values, and gaps in time belong to the basic steps, and every definition inherits them. A definition can add rules of its own. Trace takes the idea of a small trusted core from proof assistants such as Lean, but does not use or require one.
 
 **K4. Test the meanings.** Where a meaning can be tested on the values, the checker does so (e.g., a variable divided by its median has a median of 1).
 
@@ -147,9 +178,9 @@ A restriction to a part of the data (e.g., only some cells) has to be named in t
 |---|---|
 | Consistent | the result follows from the dataset, the stated meanings, and the claim |
 | Inconsistent | the result does not follow under any interpretation that the stated meanings allow, or a stated meaning or a label is contradicted |
-| Cannot tell | a meaning is missing, it allows several interpretations that lead to different answers, or an operation is not known. The answer names what is missing |
+| Cannot tell | a meaning is missing, it allows several interpretations that lead to different answers, or no definition exists yet for a step. The answer names what is missing |
 
-**K8. Report.** Every check produces a report with the answer, the identifier, version, and fingerprint of the dataset, the versions of checker and loader, all meanings relied on, which of these are unconfirmed, every property that differs between the conditions, and remarks on the data that do not change the answer (e.g., time stamps that go backward).
+**K8. Report.** Every check produces a report with the answer, the identifier, version, and fingerprint of the dataset, the versions of checker and loader, all definitions with version, fingerprint, and confirmation, all meanings relied on, which of these are unconfirmed, every property that differs between the conditions, and remarks on the data that do not change the answer (e.g., time stamps that go backward).
 
 **K9. Known errors as tests.** The checker is run regularly on a collection of known errors, both real ones and ones introduced on purpose. The fraction it finds is published with each version.
 
@@ -177,6 +208,7 @@ A check should run every time a result is recorded for others to rely on, not on
 ## 9. Open questions
 
 1. How are meanings written, so that a program can test them: a fixed list of terms, or free definitions built from basic ones?
-2. Can one claim use several datasets?
+2. Claims about tables can use several datasets (C6). Should claims about recordings as well?
 3. How is an image or an example trace checked, where there is no single number to compare?
-4. Which operations belong to the core? The first version has select, pick, keep, filter, align, subtract and divide by a baseline, mean, median, correlate, Fisher z, five tests, and a hierarchical bootstrap for nested data (e.g., cells in animals). Among those still missing are filters and correlations of data with missing values, tests for every time point of a trace, and comparisons of more than two groups.
+4. Which basic steps are missing? The present ones are sufficient for averages, variance, baselines, windows around events, Butterworth and elliptic filters, correlations, linear regression, t and rank tests, and hierarchical bootstraps. Not yet tried are clustering, mixed models, and images. Tests for every time point and comparisons of more than two groups of recordings need a change to the form of the claim.
+5. When members of an axis depend on each other (e.g., neighboring genes), at which point does a test that treats them as independent become "inconsistent"? At present, the report only lists it.

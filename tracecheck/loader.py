@@ -43,7 +43,8 @@ def test_loader(loader):
     if loader.identify() != first or loader.describe() != description:
         problems.append("D1: asking twice gives two different answers")
     before = copy.deepcopy(description)
-    observations = description.get("observations", {})
+    # A dataset without observations is a table: its variables have one value per member of their axes.
+    observations = description.get("observations", {None: {}})
     if not observations:
         problems.append("D3: no observations are listed")
     for prop in {p for o in observations.values() for p in o}:

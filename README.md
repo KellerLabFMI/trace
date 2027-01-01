@@ -23,6 +23,20 @@ tracecheck examples/response.yaml --loader examples.made_up:load
 
 The example uses made-up data. `examples/made_up.py` shows what a loader provides, and `examples/response.yaml` is a claim. Without a claim, `tracecheck` tests the loader.
 
+## Small checker, large library
+
+The checker knows only basic steps, such as arithmetic, a sum along an axis, or sorting. Means, filters, and correlations are definitions made from these steps, in `tracecheck/definitions`. For example, this is the variance:
+
+```
+def variance(x, over="time"):
+    n = count(x, over)
+    require(n >= 2, "a variance needs at least two values")
+    d = x - mean(x, over)
+    return mark(sum(d * d, over) / (n - 1), "variance", zero_level=0)
+```
+
+A new kind of analysis needs a new definition, but no change to the checker. Definitions of a lab are given with `--definitions FOLDER`.
+
 ## Status
 
 First version of the checker, for trials. It covers comparisons of two groups, with one value per unit (e.g., per animal) or with nested data (e.g., cells in animals, tested with a hierarchical bootstrap). What it does not know (e.g., more than two groups, or a test for every time point), it answers with "cannot tell".

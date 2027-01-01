@@ -1,0 +1,90 @@
+# The elliptic filter, after Orfanidis, Lecture notes on elliptic filter design (2006).
+# k is the modulus of an elliptic function, and c its complement, sqrt(1 - k^2).
+landen:
+  version: 1
+  says: The descending series of moduli of the Landen transformation.
+  formula: |
+    def landen(k, c):
+        series = []
+        for i in range(8):
+            k = (k / (1 + c)) ** 2
+            c = sqrt(1 - k * k)
+            series += [k]
+        return series
+  tested_in: tests/test_library.py
+quarter_period:
+  version: 1
+  says: The complete elliptic integral of the first kind.
+  formula: |
+    def quarter_period(k, c):
+        y = pi / 2
+        for v in landen(k, c):
+            y = y * (1 + v)
+        return y
+  examples: [{given: {k: 0.6, c: 0.8}, gives: 1.7507538029157526}]
+upward:
+  version: 1
+  says: Turns a sine or cosine into the elliptic function of the same quarter period (sn or cd).
+  formula: |
+    def upward(w, k, c):
+        series = landen(k, c)
+        for i in range(len(series)):
+            v = series[len(series) - 1 - i]
+            w = (1 + v) * w / (1 + v * w * w)
+        return w
+  examples: [{given: {w: 1, k: 0.6, c: 0.8}, gives: 1}]
+inverse_sn:
+  version: 1
+  says: The argument of sn, in quarter periods.
+  formula: |
+    def inverse_sn(w, k, c):
+        for v in landen(k, c):
+            w = 2 * w / ((1 + v) * (1 + sqrt(1 - k * k * w * w + 0j)))
+            k = v
+        return -2j / pi * log(1j * w + sqrt(1 - w * w + 0j))
+  examples: [{given: {w: 1, k: 0.6, c: 0.8}, gives: 1}]
+elliptic_prototype:
+  version: 1
+  says: Zeros, poles, and gain of the elliptic filter of the lowest order that reaches the attenuation at the edge.
+  formula: |
+    def elliptic_prototype(edge, ripple_db, attenuation_db):
+        e = sqrt(10 ** (ripple_db / 10) - 1)
+        k1 = e / sqrt(10 ** (attenuation_db / 10) - 1)
+        c1 = sqrt(1 - k1 * k1)
+        k = 1 / edge
+        c = sqrt(1 - k * k)
+        order = -floor(-(quarter_period(k, c) * quarter_period(c1, k1) / (quarter_period(c, k) * quarter_period(k1, c1))))
+        c = c1 ** order
+        for i in range(floor(order / 2)):
+            c = c * upward(sin((2 * i + 1) / order * pi / 2), c1, k1) ** 4
+        k = sqrt(1 - c * c)
+        v = -1j / order * inverse_sn(1j / e, k1, c1)
+        zeros = []
+        poles = []
+        for i in range(floor(order / 2)):
+            u = (2 * i + 1) / order
+            zero = 1 / (k * upward(cos(u * pi / 2), k, c))
+            zeros += [1j * zero, -1j * zero]
+            pole = 1j * upward(cos((u - 1j * v) * pi / 2), k, c)
+            poles += [pole, 2 * real(pole) - pole]
+        if order > 2 * floor(order / 2):
+            poles += [1j * upward(sin(1j * v * pi / 2), k, c)]
+        return [zeros, poles, 1 if order > 2 * floor(order / 2) else 1 / sqrt(1 + e * e)]
+  tested_in: tests/test_library.py
+narrowest:
+  version: 1
+  says: How far the nearer stop frequency lies beyond the band, on the scale of the prototype.
+  formula: |
+    def narrowest(low, high, stop_hz, step):
+        found = None
+        for stop in stop_hz:
+            if stop is not None:
+                w = warp(stop * step)
+                if low is None:
+                    edge = w / high
+                else:
+                    edge = low / w if high is None else abs((w * w - low * high) / (w * (high - low)))
+                if found is None or edge < found:
+                    found = edge
+        return found
+  tested_in: tests/test_library.py

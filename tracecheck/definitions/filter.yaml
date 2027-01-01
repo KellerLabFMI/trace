@@ -1,0 +1,176 @@
+# Digital filters, built from zeros, poles, and a gain.
+filter:
+  version: 1
+  says: >
+    Butterworth filter (order 4 by default), or elliptic filter of the lowest order that keeps the band within
+    ripple_db and lowers everything beyond stop_hz by attenuation_db. With zero_phase, the values are filtered forward
+    and backward, so that both effects double. mirror_s adds a mirrored copy of this duration at both ends, and
+    removes it afterwards. With mirror_repeats_ends, this copy begins with the first and the last sample itself. A band with one open end (null) makes a low-pass or high-pass filter.
+  needs: [axes.time.rate_hz]
+  formula: |
+    def filter(x, band_hz: Hz, order=None, zero_phase=True, mirror_s: s = 0, design="butterworth", stop_hz: Hz = None,
+               ripple_db=None, attenuation_db=None, mirror_repeats_ends=False):
+        low = None if band_hz[0] is None else warp(band_hz[0] * step(x, "time"))
+        high = None if band_hz[1] is None else warp(band_hz[1] * step(x, "time"))
+        elliptic = stop_hz is not None and ripple_db is not None and attenuation_db is not None
+        butterworth = stop_hz is None and ripple_db is None and attenuation_db is None
+        known(design == "butterworth" and butterworth or design == "elliptic" and elliptic and order is None,
+              "a filter is butterworth, with an order, or elliptic, with stop_hz, ripple_db, and attenuation_db")
+        if design == "butterworth":
+            prototype = [[], butterworth_poles(4 if order is None else order), 1]
+        else:
+            prototype = elliptic_prototype(narrowest(low, high, stop_hz, step(x, "time")), ripple_db, attenuation_db)
+        f = digital(prototype, low, high)
+        n = size(x, "time")
+        m = nearest(mirror_s / step(x, "time"))
+        if m > n - 1:
+            m = n - 1
+        y = mirrored(x, m, mirror_repeats_ends) if m > 0 else x
+        if zero_phase:
+            y = backward(settled(backward(settled(extended(y, 3 * (len(f[1]) + 1)), f)), f))
+            m = m + 3 * (len(f[1]) + 1)
+        else:
+            y = cascade(y, f)
+        t = positions(m, m + n, "time", start(x, "time"), step(x, "time"))
+        return mark(pick(y, "time", t), "filter", zero_level=zero_level(x) if low is None else 0)
+  tested_in: tests/test_library.py
+warp:
+  version: 1
+  says: The frequency of a continuous filter that corresponds to a digital one (in cycles per sample).
+  formula: |
+    def warp(f):
+        require(f > 0 and f < 0.5, "a filter needs more than two samples per cycle")
+        return tan(pi * f)
+  examples: [{given: {f: 0.25}, gives: 1}]
+butterworth_poles:
+  version: 1
+  says: Poles on the left half of the unit circle, at equal distances.
+  formula: |
+    def butterworth_poles(order):
+        poles = []
+        for k in range(order):
+            angle = pi * (2 * k + 1 + order) / (2 * order)
+            poles += [cos(angle) + 1j * sin(angle)]
+        return poles
+  examples: [{given: {order: 1}, gives: [-1]}]
+digital:
+  version: 1
+  says: >
+    Zeros, poles, and gain of the digital filter for a prototype that passes frequencies below 1, by shifting the band
+    and by the bilinear transform z = (1 + s) / (1 - s).
+  formula: |
+    def digital(prototype, low, high):
+        roots = [[], []]
+        for k in range(2):
+            for r in prototype[k]:
+                if low is None:
+                    moved = [r * high]
+                else:
+                    if high is None:
+                        moved = [low / r]
+                    else:
+                        half = r * (high - low) / 2
+                        far = sqrt(half * half - low * high + 0j)
+                        moved = [half - far, half + far]
+                for s in moved:
+                    roots = [roots[0] + [(1 + s) / (1 - s)], roots[1]] if k == 0 else [roots[0], roots[1] + [(1 + s) / (1 - s)]]
+        zeros = roots[0]
+        poles = roots[1]
+        for k in range(len(prototype[1]) - len(prototype[0])):
+            if low is not None:
+                zeros = [1] + zeros
+            if high is not None:
+                zeros = zeros + [-1]
+        if low is None:
+            at = 1
+        else:
+            at = -1 if high is None else (1 + 1j * sqrt(low * high)) / (1 - 1j * sqrt(low * high))
+        return [zeros, poles, real(prototype[2] / response([zeros, poles, 1], at))]
+  tested_in: tests/test_library.py
+response:
+  version: 1
+  says: The factor by which a digital filter changes a signal z^n.
+  formula: |
+    def response(f, z):
+        y = f[2]
+        for k in range(len(f[1])):
+            y = y * (z - f[0][k]) / (z - f[1][k])
+        return y
+  examples: [{given: {f: [[-1], [0.5], 0.25], z: 1}, gives: 1}]
+factors:
+  version: 1
+  says: >
+    Real numbers [b, c] with (z - r)(z - q) = z^2 + b z + c for pairs of roots: a complex root with its conjugate, and
+    the first real root with the last one. A single root that is left over is paired with 0.
+  formula: |
+    def factors(roots):
+        pairs = []
+        alone = []
+        for r in roots:
+            if abs(imaginary(r)) < 1e-12:
+                alone += [real(r)]
+            else:
+                if imaginary(r) > 0:
+                    pairs += [[-2 * real(r), abs(r) ** 2]]
+        n = len(alone)
+        for k in range(n):
+            if 2 * k < n - 1:
+                pairs += [[-alone[k] - alone[n - 1 - k], alone[k] * alone[n - 1 - k]]]
+            if 2 * k == n - 1:
+                pairs += [[-alone[k], 0]]
+        return pairs
+  examples:
+    - {given: {roots: [1, 0.5, -1]}, gives: [[0, -1], [-0.5, 0]]}
+cascade:
+  version: 1
+  says: The filter applied to values that were 0 before the first sample, one pair of zeros and poles after the other.
+  formula: |
+    def cascade(x, f):
+        zeros = factors(f[0])
+        poles = factors(f[1])
+        y = x * f[2]
+        for k in range(len(poles)):
+            y = recur(y, "time", [1, zeros[k][0], zeros[k][1]], [-poles[k][0], -poles[k][1]])
+        return y
+  examples:
+    - {given: {x: {axes: [time], values: [1, 0, 0], rate_hz: 1}, f: [[0], [0.5], 1]}, gives: [1, 0.5, 0.25]}
+settled:
+  version: 1
+  says: The filter applied to values that had always been equal to the first sample.
+  formula: |
+    def settled(x, f):
+        first = pick(x, "time", 0)
+        return cascade(x - first, f) + first * real(response(f, 1))
+  tested_in: tests/test_library.py
+backward:
+  version: 1
+  says: The samples in the opposite order.
+  formula: |
+    def backward(x):
+        n = size(x, "time")
+        return pick(x, "time", n - 1 - positions(0, n, "time", 0, step(x, "time")))
+  examples: [{given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}}, gives: [3, 2, 1]}]
+mirrored:
+  version: 1
+  says: The values with n mirrored samples at both ends, without or with the first and last samples themselves.
+  formula: |
+    def mirrored(x, n, repeat=False):
+        last = size(x, "time") - 1
+        i = positions(-n, last + 1 + n, "time", 0, step(x, "time"))
+        more = 1 if repeat else 0
+        return pick(x, "time", choose(i > last, 2 * last + more - i, choose(i < 0, -i - more, i)))
+  examples:
+    - {given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}, n: 2}, gives: [3, 2, 1, 2, 3, 2, 1]}
+    - {given: {x: {axes: [time], values: [1, 2, 3], rate_hz: 1}, n: 2, repeat: true}, gives: [2, 1, 1, 2, 3, 3, 2]}
+extended:
+  version: 1
+  says: The values with n samples at both ends that are mirrored and turned around the first and the last value.
+  formula: |
+    def extended(x, n):
+        last = size(x, "time") - 1
+        require(n <= last, "the recording is too short for this filter")
+        i = positions(-n, last + 1 + n, "time", 0, step(x, "time"))
+        y = mirrored(x, n)
+        y = choose(i < 0, 2 * pick(x, "time", 0) - y, y)
+        return choose(i > last, 2 * pick(x, "time", last) - y, y)
+  examples: [{given: {x: {axes: [time], values: [1, 2, 4], rate_hz: 1}, n: 1}, gives: [0, 1, 2, 4, 6]}]

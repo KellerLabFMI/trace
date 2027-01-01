@@ -80,7 +80,7 @@ def test_unconfirmed_meanings_are_listed():
 
 
 @pytest.mark.parametrize("change, reason", [
-    (_set("steps", to=[{"magic": {}}]), "unknown operation: magic"),
+    (_set("steps", to=[{"magic": {}}]), "unknown definition: magic"),
     (_set("steps", 0, to={"align": {"to": "stimulus"}}), "window_s"),
     (_set("tolerance", to={}), "tolerance"),
     (_set("result", to={}), "no result"),
@@ -188,3 +188,73 @@ def test_traces_share_one_rate_unless_they_state_their_own(samples, rate, answer
         read = loader.read
         loader.read = lambda v, o: (np.zeros(samples), {}) if v == "EEG" else read(v, o)
     assert run(change_meanings=change, change_data=add)["answer"] == answer
+
+
+def test_a_state_has_to_be_defined_and_named_in_the_text():
+    """"At rest" is not something the values can tell: its definition is a meaning (D5)."""
+    def only_at_rest(claim):
+        claim["steps"] = [{"while": {"state": "rest"}}, {"variance": {"over": "time"}}, {"mean": {"over": "cell"}}]
+        claim["text"] += " Only rest."
+        claim["labels"]["rest"] = "states.rest"
+        claim["result"], claim["states"] = {"n.treated": 6}, {}
+
+    def define(description):
+        about = {"trace": "running", "unit": "cm/s", "absolute_at_most": 1, "margin_s": 0}
+        description["states"] = {"rest": {**{k: {"value": v, "source": "test"} for k, v in about.items()},
+                                          "names": ["rest"]}}
+        description["variables"]["running"] = {"axes": ["time"], "unit": {"value": "cm/s", "source": "test"}}
+
+    def add_running(loader):
+        read, has = loader.read, loader.has
+        loader.has = lambda variable, o: variable == "running" or has(variable, o)
+        loader.read = lambda variable, o: ((np.arange(int(60 * RATE)) % 3, {}) if variable == "running"
+                                           else read(variable, o))
+
+    report = run(only_at_rest)
+    assert report["answer"] == "cannot tell" and "states.rest.absolute_at_most" in report["reasons"][0]
+    report = run(only_at_rest, define, add_running)
+    assert report["answer"] == "consistent", report["reasons"]
+    assert "states.rest.margin_s" in report["unconfirmed"]
+
+    def by_setup(without=()):
+        def change(description):
+            define(description)
+            description["states"]["rest"]["absolute_at_most"] = {"property": "limit"}
+            description["properties"]["limit"] = {"source": "test"}
+            for name, about in description["observations"].items():
+                if name not in without:
+                    about["limit"] = 1
+        return change
+    assert run(only_at_rest, by_setup(), add_running)["computed"] == report["computed"]
+    missing = run(only_at_rest, by_setup(["rec-4-drug"]), add_running)
+    assert missing["answer"] == "cannot tell" and "rec-4-drug.limit" in missing["reasons"][0]
+
+    def unnamed(claim):
+        only_at_rest(claim)
+        del claim["labels"]["rest"]
+    report = run(unnamed, define, add_running)
+    assert report["answer"] == "cannot tell" and "states.rest" in report["reasons"][0]
+
+
+def test_recordings_can_be_joined_before_a_step():
+    """The variance of joined recordings is not the mean of their variances."""
+    def claim(steps):
+        def change(c):
+            c["groups"] = {"all": {"condition": ["control", "drug"]}}
+            c["steps"], c["states"], c["compare"] = steps, {}, {"unit": "animal"}
+            c["result"], c["tolerance"] = {"n.all": 6}, {"absolute": 0}
+        return change
+
+    loader = MadeUp()
+    own = [loader.data[f"rec-1-{c}"]["activity"] for c in ("control", "drug")]
+    last = [{"variance": {"over": "time"}}, {"mean": {"over": "cell"}}, {"mean": {"over": "recording"}}]
+    for steps, expected in (
+            (last, np.mean([x.var(axis=1, ddof=1).mean() for x in own])),
+            ([{"join": {"over": "recording", "per": []}}, *last],
+             np.concatenate(own, axis=1).var(axis=1, ddof=1).mean()),
+            ([{"join": {"over": "recording", "per": ["condition"]}}, *last],
+             np.mean([x.var(axis=1, ddof=1).mean() for x in own]))):
+        report = run(change_claim=claim(steps))
+        assert report["computed"]["value.all.animal-1"] == pytest.approx(expected), report["reasons"]
+    report = run(change_claim=claim([{"join": {"over": "recording", "per": []}}, {"filter": {"band_hz": [1, 3]}}, *last]))
+    assert report["answer"] == "inconsistent" and "continuous" in report["reasons"][0]

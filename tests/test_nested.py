@@ -5,7 +5,10 @@ import pytest
 
 from tests.known_errors import CLAIM, Changed
 from tracecheck import check
+from tracecheck.library import Library
 from tracecheck.statistics import nested
+
+LIBRARY = Library()
 
 
 def groups(random, shift, animals=8, cells=30, between=1.0):
@@ -16,7 +19,7 @@ def groups(random, shift, animals=8, cells=30, between=1.0):
 def test_bootstrap_agrees_with_the_known_error_of_the_mean():
     """With equal clusters, the variance is that of the cluster means plus that of the cells within."""
     data = groups(np.random.default_rng(3), 0.5)
-    out = nested(data, "hierarchical bootstrap", 4000)
+    out = nested(LIBRARY, data, "hierarchical bootstrap", repetitions=4000)
     values = np.array([list(c.values()) for c in data["a"].values()])
     expected = np.sqrt(values.mean(axis=1).var() / 8 + values.var(axis=1).mean() / (8 * 30))
     assert out["bootstrap_sd.a"] == pytest.approx(expected, rel=0.05)
@@ -27,12 +30,12 @@ def test_bootstrap_does_not_take_cells_for_animals():
     """Without an effect, 5% of all tests should be significant. With few animals it is somewhat more."""
     random, found = np.random.default_rng(1), 0
     for _ in range(100):
-        found += nested(groups(random, 0, cells=20), "hierarchical bootstrap", 300)["p"] < 0.05
+        found += nested(LIBRARY, groups(random, 0, cells=20), "hierarchical bootstrap", repetitions=300)["p"] < 0.05
     assert found <= 18  # a t-test over cells finds most of them
 
 
 def test_p_is_never_zero():
-    assert nested(groups(np.random.default_rng(0), 50), "hierarchical bootstrap", 200)["p"] == 1 / 200
+    assert nested(LIBRARY, groups(np.random.default_rng(0), 50), "hierarchical bootstrap", repetitions=200)["p"] == 1 / 200
 
 
 def cells(claim, **compare):

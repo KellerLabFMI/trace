@@ -1,6 +1,5 @@
 """The checker: is a claim consistent with a dataset and its stated meanings? (SPEC, section 5)"""
 
-import inspect
 import re
 from fnmatch import fnmatch
 
@@ -8,9 +7,10 @@ import numpy as np
 
 from . import __version__
 from .fingerprint import recording_fingerprint
+from .core import join
+from .library import Context, Library, as_data
 from .meanings import Ambiguous, Contradiction, Meanings, Missing, Unknown
-from .operations import NEEDS, OPERATIONS, Context, Data
-from .statistics import NESTED, PAIRED, TESTS, UNPAIRED, nested, summarize
+from .statistics import SUMMARY, nested, summarize
 
 MAX_INTERPRETATIONS = 64
 SMALL_WORDS = set("a after all an and are as at before between by during each for from had has have in into is it its of "
@@ -21,33 +21,30 @@ REQUIRED = {"panel", "dataset", "use", "groups", "steps", "compare", "text", "la
             "tolerance", "written_by"}
 
 
-def check(claim, loader):
+def check(claim, loader, library=None):
     """Return the report of a check as a dict. Its "answer" is consistent, inconsistent, or cannot tell."""
-    identity, description = loader.identify(), loader.describe()
-    report = {
-        "answer": None, "reasons": [], "panel": claim.get("panel"),
-        "dataset": identity, "checker": __version__,
-        "loader": {"name": loader.name, "version": loader.version},
-        "written_by": claim.get("written_by"), "interpretations": [],
-    }
+    library = library or Library()
+    if "datasets" in claim:  # a claim about tables (tables.py)
+        from .tables import start
+    else:
+        start = _start
+    about, problems, prepare = start(claim, loader, library)
+    report = {"answer": None, "reasons": [], "panel": claim.get("panel"), **about, "checker": __version__,
+              "written_by": claim.get("written_by"), "interpretations": []}
 
     def finish(answer, reasons):
         report["answer"], report["reasons"] = answer, list(dict.fromkeys(reasons))
         return report
 
-    problems = _form(claim)
     if problems:
-        return finish("cannot tell", problems)
-    for key in ("id", "version"):
-        if str(claim["dataset"].get(key)) != str(identity.get(key)):
-            return finish("inconsistent", [f"the claim is about {key} {claim['dataset'].get(key)}, "
-                                           f"but the loader gives {identity.get(key)}"])
+        return finish(*problems)
+    report["definitions"] = {n: library.definitions[n].state() for n in _definitions(claim, library)}
 
     # The claim is computed once for every combination of values that the stated meanings allow.
     todo, results = [{}], []
     while todo:
         choice = todo.pop()
-        run = _Run(claim, loader, Meanings(description, choice))
+        run = prepare(choice)
         try:
             outcome = run.go()
         except Ambiguous as question:
@@ -62,7 +59,7 @@ def check(claim, loader):
         except Unknown as error:
             outcome = {"answer": "cannot tell", "reasons": [str(error)]}
         results.append({"assumes": choice, **outcome, "used": run.meanings.used, "differences": run.differences,
-                        "remarks": run.remarks, "recordings": run.recordings})
+                        "remarks": run.remarks, "fingerprints": run.fingerprints})
 
     answers = {r["answer"] for r in results}
     if len(answers) == 1:
@@ -82,14 +79,52 @@ def check(claim, loader):
     report["remarks"] = best["remarks"]
     report["comparison"] = best.get("comparison", [])
     report["computed"] = best.get("computed", {})
-    report["recordings"] = {o: recording_fingerprint(loader, o, best["recordings"]["variables"])
-                            for o in best["recordings"].get("names", [])}
+    report["recordings"] = best["fingerprints"]()
     if len(results) > 1:
         report["interpretations"] = [{k: r[k] for k in ("assumes", "answer", "reasons")} for r in results]
     return finish(answer, reasons)
 
 
-def _form(claim):
+def _used(claim):
+    """The definitions that a claim names, and those of the numbers that every result can contain."""
+    names = {next(iter(step)) for step in claim["steps"]} - {"join"}
+    return names | set(SUMMARY) | ({claim["compare"]["test"]} if claim["compare"].get("test") else set())
+
+
+def _options(claim):
+    """What a claim states for its test, besides its name and units (e.g., the number of repetitions)."""
+    return {k: v for k, v in claim["compare"].items() if k not in ("unit", "test", "within")}
+
+
+def _start(claim, loader, library):
+    """What the report says about the dataset, what rules out a computation, and how to prepare one."""
+    identity, description = loader.identify(), loader.describe()
+    about = {"dataset": identity, "loader": {"name": loader.name, "version": loader.version}}
+    problems = _form(claim, library)
+    if problems:
+        return about, ("cannot tell", problems), None
+    other = _another_dataset(claim["dataset"], identity)
+    return about, ("inconsistent", [other]) if other else None, lambda choice: _Run(
+        claim, loader, Meanings(description, choice), library)
+
+
+def _another_dataset(wanted, identity):
+    for key in ("id", "version"):
+        if str(wanted.get(key)) != str(identity.get(key)):
+            return f"the claim is about {key} {wanted.get(key)}, but the loader gives {identity.get(key)}"
+    return None
+
+
+def _definitions(claim, library):
+    if "datasets" in claim:
+        from .tables import definitions
+        names = definitions(claim)
+    else:
+        names = _used(claim)
+    return sorted(set().union(*(library.uses(name) for name in names)))
+
+
+def _form(claim, library):
     """Problems with the form of a claim."""
     problems = [f"the claim does not state: {key}" for key in sorted(REQUIRED - set(claim))]
     problems += [f"the claim has an unknown entry: {key}" for key in sorted(set(claim) - CLAIM_KEYS)]
@@ -97,24 +132,38 @@ def _form(claim):
         return problems
     for step in claim["steps"]:
         if not isinstance(step, dict) or len(step) != 1:
-            problems.append(f"a step has to name one operation: {step}")
+            problems.append(f"a step has to name one definition: {step}")
             continue
         (name, options), = step.items()
-        if name not in OPERATIONS:
-            problems.append(f"unknown operation: {name}")
+        if name == "join":
+            if set(options or {}) != {"over", "per"} or options["over"] != "recording" or not isinstance(
+                    options["per"], list) or claim["compare"].get("unit") == "recording":
+                problems.append("join has the form {over: recording, per: [properties]}, and needs a larger unit")
+            continue
+        if name not in library.definitions:
+            problems.append(f"unknown definition: {name}")
             continue
         try:
-            inspect.signature(OPERATIONS[name]).bind(None, None, **(options or {}))
+            definition = library.definitions[name]
+            definition.bind({definition.names[0]: None, **(options or {})})
         except TypeError as error:
             problems.append(f"{name}: {error}")
         if (options or {}).get("over") == "recording" and (name not in ("mean", "median") or step is not claim["steps"][-1]):
             problems.append("averaging over recordings has to be a mean or median, and the last step")
     test = claim["compare"].get("test")
-    if test and test not in TESTS:
+    if test and (test not in library.definitions or not library.definitions[test].compares):
         problems.append(f"unknown test: {test}")
-    if test in NESTED:
-        problems += [f"the claim does not state: compare.{key}" for key in ("within", "repetitions")
-                     if key not in claim["compare"]]
+    elif test:
+        about = library.definitions[test]
+        if about.about.get("nested") and "within" not in claim["compare"]:
+            problems.append("the claim does not state: compare.within")
+        try:
+            about.bind({**dict.fromkeys(("a", "b", "over", *(["sizes"] if about.about.get("nested") else []))),
+                        **_options(claim)})
+        except TypeError as error:
+            problems.append(f"compare.{test}: {error}")
+    elif _options(claim):
+        problems.append(f"options of a test, but no test: {', '.join(_options(claim))}")
     if claim.get("missing", "skip") != "skip":
         problems.append(f"unknown treatment of missing values: {claim['missing']}")
     if test and len(claim["groups"]) != 2:
@@ -133,10 +182,14 @@ def _form(claim):
 class _Run:
     """One computation of the claim, under one interpretation of the meanings."""
 
-    def __init__(self, claim, loader, meanings):
-        self.claim, self.loader, self.meanings = claim, loader, meanings
+    def __init__(self, claim, loader, meanings, library):
+        self.claim, self.loader, self.meanings, self.library = claim, loader, meanings, library
         self.remarks = []  # listed for the reader, they don't change the answer
         self.differences, self.recordings, self.members = [], {}, {}
+
+    def fingerprints(self):
+        return {o: recording_fingerprint(self.loader, o, self.recordings["variables"])
+                for o in self.recordings.get("names", [])}
 
     def go(self):
         self._needs()
@@ -147,15 +200,15 @@ class _Run:
         reasons, unclear = self._words(groups)
         values = {name: self._units(name, observations) for name, observations in groups.items()}
         test = self.claim["compare"].get("test")
-        if test in NESTED:
+        if self._nested():
             values = self._nest(groups, values)
-            computed = nested(values, test, self.claim["compare"]["repetitions"])
+            computed = nested(self.library, values, test, **_options(self.claim))
             # from here on, a unit is a cluster (e.g., an animal) with the mean of its values
             values = {g: {c: computed[f"value.{g}.{c}"] for c in clusters} for g, clusters in values.items()}
         else:
             self._statistics_rules(values)
-            computed = summarize(values, test)
-        comparison, wrong, unknown = self._compare(computed)
+            computed = summarize(self.library, values, test, **_options(self.claim))
+        comparison, wrong, unknown = compare_numbers(self.claim, computed)
         reasons += wrong + self._states(values, computed)
         unclear += unknown
         answer = "inconsistent" if reasons else "cannot tell" if unclear else "consistent"
@@ -171,12 +224,15 @@ class _Run:
         needed = [("variables", variable, key) for key in ("axes", "measures", "unit", "history")]
         needed.append(("design", "independent_unit"))
         for step in self.claim["steps"]:
-            needed += NEEDS.get(next(iter(step)), [])
+            (name, options), = step.items()
+            if name == "join":
+                continue
+            needed += self.library.needs(name, options or {})
         missing = [".".join(path) for path in dict.fromkeys(needed) if not self.meanings.has(*path)]
         if missing:
             raise Missing(", ".join(missing))
         for path in needed:
-            if path[-1] != "axes":
+            if path[-1] != "axes" and "property" not in self.meanings.plain(*path):
                 self.meanings.get(*path)
 
     def _matches(self, observation, wanted):
@@ -241,54 +297,17 @@ class _Run:
 
     def _load(self, observation):
         """The values of the variable of the claim, for the labels that the claim selects."""
-        variable, m = self.claim["use"], self.meanings
-        values, labels = self._read(variable, observation)
-        values = values.astype(float)
-        axes = list(m.plain("variables", variable, "axes"))
-        for axis, size in zip(axes, values.shape):
-            if m.has("axes", axis, "size") and m.get("axes", axis, "size") != size:
-                raise Contradiction(f"{variable} should have {m.get('axes', axis, 'size')} values along {axis}, "
-                                    f"but has {size} in {observation}")
-        for axis, wanted in self.claim.get("axes", {}).items():
-            if axis not in axes:
-                raise Unknown(f"{variable} has no axis {axis}")
-            chosen = []
-            for i, label in enumerate(labels[axis]):
-                stated = m.plain("axes", axis, "members", label, default={})
-                for prop, value in wanted.items():
-                    if prop not in stated:
-                        raise Missing(f"axes.{axis}.members.{label}.{prop}")
-                    if stated[prop] not in (value if isinstance(value, list) else [value]):
-                        break
-                else:
-                    chosen.append(i)
-            if wanted:
-                m.get("axes", axis, "members_meaning")
-            if not chosen:
-                raise Contradiction(f"no {axis} has the properties {wanted}")
-            values = np.take(values, chosen, axis=axes.index(axis))
-            labels[axis] = [labels[axis][i] for i in chosen]
-        zero = m.get("variables", variable, "zero_level") if m.has("variables", variable, "zero_level") else None
-        return Data(values, axes, labels, m.get("variables", variable, "unit"), zero,
-                    list(m.get("variables", variable, "history")), skip_missing="missing" in self.claim)
+        variable = self.claim["use"]
+        return load(self.meanings, *self._read(variable, observation), variable, self.claim.get("axes", {}),
+                    "missing" in self.claim, f" in {observation}")
 
     def _test_meanings(self, groups):
         """Test the meanings on the values, before anything is computed (K4)."""
         variable, m = self.claim["use"], self.meanings
-        about = m.plain("variables", variable)
         centers = []
         for observation in [o for g in groups.values() for o in g]:
             data = self._load(observation)
-            gaps = np.isnan(data.values)
-            if gaps.any():
-                if not m.has("variables", variable, "missing"):
-                    raise Missing(f"variables.{variable}.missing (there are missing values in {observation})")
-                if not m.get("variables", variable, "missing"):
-                    raise Contradiction(f"{variable} is stated to have no missing values, but {observation} has some")
-                if "missing" not in self.claim:
-                    raise Unknown(f"{observation} has missing values, and the claim does not state how they are treated")
-            for rule in about.get("expect", []):
-                self._expect(rule, data, f"{variable} of {observation}")
+            test_values(m, variable, data, observation, "missing" in self.claim)
             centers.append(np.nanmedian(data.values))
             self._test_time(observation, data)
         # A ratio to a baseline lies around 1, and a relative change around 0.
@@ -297,16 +316,6 @@ class _Run:
             if zero in (0, 1) and abs(np.median(centers) - zero) > abs(np.median(centers) - (1 - zero)):
                 raise Contradiction(f"{variable} is stated to be {zero} at baseline, "
                                     f"but its values lie around {np.median(centers):.3g}")
-
-    @staticmethod
-    def _expect(rule, data, where):
-        """A property that the values must have, e.g. {statistic: median, over: time, is: 1, within: 0.01}."""
-        functions = {"median": np.nanmedian, "mean": np.nanmean, "min": np.nanmin, "max": np.nanmax}
-        x = functions[rule["statistic"]](data.values, axis=data.axis(rule["over"]) if rule.get("over") else None)
-        far = np.abs(x - rule["is"]) > rule["within"]
-        if np.any(far):
-            raise Contradiction(f"the {rule['statistic']} of {where} should be {rule['is']}, "
-                                f"but is {float(np.ravel(x)[np.ravel(far)][0]):.4g}")
 
     def _test_time(self, observation, data):
         """Compare the stated sampling rate with the time stamps and the stated duration."""
@@ -370,31 +379,19 @@ class _Run:
     def _words(self, groups):
         """Trace the words of the text to meanings (K5)."""
         text, labels, m = self.claim["text"], self.claim["labels"], self.meanings
-        wrong, unclear = [], []
-        words = _words_without_label(text, labels)
-        if words:
-            self.remarks.append(f"words of the text without a label: {', '.join(words)}")
-        for phrase, target in labels.items():
-            if not _contains(text, phrase):
-                unclear.append(f"the label {phrase!r} does not occur in the text")
-                continue
-            about = m.plain(*target.split("."))
-            if not isinstance(about, dict):
-                unclear.append(f"the label {phrase!r} refers to {target}, which is not stated")
-                continue
-            if phrase.lower() in map(str.lower, about.get("misreadings", [])):
-                wrong.append(f"{phrase!r} is a known misreading of {target}")
-            elif phrase.lower() not in map(str.lower, about.get("names", [])):
-                unclear.append(f"{phrase!r} is not among the stated names of {target}")
+        wrong, unclear = trace_labels(m, text, labels, self.remarks)
         # every condition and the variable have to be named in the text
         conditions = {m.observation(o, "condition") for names in groups.values() for o in names
                       if any("condition" in w for w in self.claim["groups"].values())}
         needed = [f"conditions.{c}" for c in sorted(conditions)] + [f"variables.{self.claim['use']}"]
+        needed += [f"states.{step['while']['state']}" for step in self.claim["steps"] if "while" in step]
         unclear += [f"no word of the text is traced to {target}" for target in needed
                     if target not in labels.values()]
         # every restriction to a part of the data has to be named as well
         parts = [(f"axes.{axis}", wanted) for axis, wanted in self.claim.get("axes", {}).items()]
         parts += [(f"properties.{prop}", {prop: value}) for prop, value in self.claim.get("where", {}).items()]
+        parts += [(f"axes.{step['correlate']['between']}", step["correlate"]["across"]) for step in self.claim["steps"]
+                  if (step.get("correlate") or {}).get("across")]
         for place, wanted in parts:
             for prop, value in wanted.items():
                 for one in value if isinstance(value, list) else [value]:
@@ -418,16 +415,26 @@ class _Run:
     def _units(self, group, observations):
         """One value per unit of the statistics."""
         unit, m = self.claim["compare"]["unit"], self.meanings
-        collected = {}
-        for observation in observations:
-            data = self._load(observation)
-            context = Context(m, lambda variable, o=observation: self._read(variable, o))
-            for step in self.claim["steps"]:
-                (name, options), = step.items()
-                options = dict(options or {})
-                if options.get("over") == "recording":
-                    continue  # done below, when all recordings have been computed
-                data = OPERATIONS[name](data, context, **options)
+        steps, collected = [next(iter(step.items())) for step in self.claim["steps"]], {}
+        joined = next((i for i, (name, _) in enumerate(steps) if name == "join"), None)
+
+        def compute(data, observation, steps):
+            context = Context(m, lambda variable: self._read(variable, observation), observation)
+            for name, options in steps:
+                if (options or {}).get("over") != "recording":  # done below, when all recordings have been computed
+                    data = self.library.apply(name, context, data, **(options or {}))
+            return data
+
+        if joined is None:
+            pieces = ((o, compute(self._load(o), o, steps)) for o in observations)
+        else:
+            together = {}
+            for o in observations:
+                key = tuple(m.observation(o, prop) for prop in (unit, *steps[joined][1]["per"]))
+                together.setdefault(key, []).append(o)
+            pieces = ((own[0], compute(join([compute(self._load(o), o, steps[:joined]) for o in own], "time"),
+                                       None, steps[joined + 1:])) for own in together.values())
+        for observation, data in pieces:
             if data.values.ndim == 0:
                 key = observation if unit == "recording" else m.observation(observation, unit)
                 self.members[observation] = [str(key)]
@@ -468,7 +475,7 @@ class _Run:
             if len(out[group]) < 2:
                 raise Contradiction(f"a test needs at least two {within}s in each group")
         first, second = out.values()
-        if test == "paired hierarchical bootstrap":
+        if self.library.definitions[test].compares == "paired":
             if {c: set(u) for c, u in first.items()} != {c: set(u) for c, u in second.items()}:
                 raise Contradiction("a paired test needs the same units in both groups")
         else:
@@ -478,9 +485,13 @@ class _Run:
                                     f"In both of them: {', '.join(sorted(both))}")
         return out
 
+    def _nested(self):
+        test = self.claim["compare"].get("test")
+        return bool(test and self.library.definitions[test].about.get("nested"))
+
     def _independent(self):
         unit, independent = self.claim["compare"]["unit"], self.meanings.get("design", "independent_unit")
-        if self.claim["compare"].get("test") in NESTED:
+        if self._nested():
             return  # checked in _nest
         if self.claim["compare"].get("test") and unit != independent:
             raise Contradiction(f"the test treats every {unit} as independent, "
@@ -490,30 +501,15 @@ class _Run:
         test, unit = self.claim["compare"].get("test"), self.claim["compare"]["unit"]
         if len(values) == 2 and test:
             first, second = (set(v) for v in values.values())
-            if test in PAIRED and first != second:
+            kind = self.library.definitions[test].compares
+            if kind == "paired" and first != second:
                 raise Contradiction(f"a paired test needs every {unit} in both groups. "
                                     f"In only one of them: {', '.join(sorted(first ^ second))}")
-            if test in UNPAIRED and first & second:
+            if kind == "unpaired" and first & second:
                 raise Contradiction(f"an unpaired test needs different {unit}s in the two groups. "
                                     f"In both of them: {', '.join(sorted(first & second))}")
             if min(len(first), len(second)) < 2:
                 raise Contradiction(f"a test needs at least two {unit}s in each group")
-
-    def _compare(self, computed):
-        tolerance = self.claim["tolerance"]
-        rows, wrong, unknown = [], [], []
-        for key, stated in self.claim["result"].items():
-            limits = next((t for pattern, t in tolerance.items()
-                           if isinstance(t, dict) and fnmatch(key, pattern)), tolerance)
-            if key not in computed:
-                unknown.append(f"the result contains {key}, which the claim does not compute")
-                continue
-            allowed = limits.get("absolute", 0) + limits.get("relative", 0) * abs(stated)
-            agrees = bool(abs(computed[key] - stated) <= allowed)
-            rows.append({"number": key, "stated": stated, "computed": computed[key], "agrees": agrees})
-            if not agrees:
-                wrong.append(f"{key} is {stated:g} in the figure, but {computed[key]:.4g} from the data")
-        return rows, wrong, unknown
 
     def _states(self, values, computed):
         """Compare what the text concludes with the recomputed numbers."""
@@ -529,6 +525,101 @@ class _Run:
         if "p_below" in states and not computed.get("p", np.inf) < states["p_below"]:
             wrong.append(f"the text states p < {states['p_below']}, but p is {computed.get('p', np.nan):.3g}")
         return wrong
+
+
+def load(m, values, labels, variable, chosen_axes, skip_missing, where=""):
+    """The values of a variable, for the labels that the claim selects."""
+    values = values.astype(float)
+    axes = list(m.plain("variables", variable, "axes"))
+    for axis, size in zip(axes, values.shape):
+        if m.has("axes", axis, "size") and m.get("axes", axis, "size") != size:
+            raise Contradiction(f"{variable} should have {m.get('axes', axis, 'size')} values along {axis}, "
+                                f"but has {size}{where}")
+    for axis, wanted in chosen_axes.items():
+        if axis not in axes:
+            raise Unknown(f"{variable} has no axis {axis}")
+        chosen = []
+        for i, label in enumerate(labels[axis]):
+            stated = m.plain("axes", axis, "members", label, default={})
+            for prop, value in wanted.items():
+                if prop not in stated:
+                    raise Missing(f"axes.{axis}.members.{label}.{prop}")
+                if stated[prop] not in (value if isinstance(value, list) else [value]):
+                    break
+            else:
+                chosen.append(i)
+        if wanted:
+            m.get("axes", axis, "members_meaning")
+        if not chosen:
+            raise Contradiction(f"no {axis} has the properties {wanted}")
+        values = np.take(values, chosen, axis=axes.index(axis))
+        labels[axis] = [labels[axis][i] for i in chosen]
+    zero = m.get("variables", variable, "zero_level") if m.has("variables", variable, "zero_level") else None
+    return as_data(m, variable, values, labels, zero_level=zero, skip_missing=skip_missing,
+                   history=list(m.get("variables", variable, "history")))
+
+
+def test_values(m, variable, data, where, skip_missing):
+    """Test the stated meanings of a variable on its values (K4)."""
+    gaps = np.isnan(data.values)
+    if gaps.any():
+        if not m.has("variables", variable, "missing"):
+            raise Missing(f"variables.{variable}.missing (there are missing values in {where})")
+        if not m.get("variables", variable, "missing"):
+            raise Contradiction(f"{variable} is stated to have no missing values, but {where} has some")
+        if not skip_missing:
+            raise Unknown(f"{where} has missing values, and the claim does not state how they are treated")
+    for rule in m.plain("variables", variable).get("expect", []):
+        _expect(rule, data, f"{variable} of {where}")
+
+
+def _expect(rule, data, where):
+    """A property that the values must have, e.g. {statistic: median, over: time, is: 1, within: 0.01}."""
+    functions = {"median": np.nanmedian, "mean": np.nanmean, "min": np.nanmin, "max": np.nanmax}
+    x = functions[rule["statistic"]](data.values, axis=data.axis(rule["over"]) if rule.get("over") else None)
+    far = np.abs(x - rule["is"]) > rule["within"]
+    if np.any(far):
+        raise Contradiction(f"the {rule['statistic']} of {where} should be {rule['is']}, "
+                            f"but is {float(np.ravel(x)[np.ravel(far)][0]):.4g}")
+
+
+def trace_labels(m, text, labels, remarks):
+    """Trace the words of a text to the meanings that they stand for (K5)."""
+    wrong, unclear = [], []
+    words = _words_without_label(text, labels)
+    if words:
+        remarks.append(f"words of the text without a label: {', '.join(words)}")
+    for phrase, target in labels.items():
+        if not _contains(text, phrase):
+            unclear.append(f"the label {phrase!r} does not occur in the text")
+            continue
+        about = m.plain(*target.split("."))
+        if not isinstance(about, dict):
+            unclear.append(f"the label {phrase!r} refers to {target}, which is not stated")
+            continue
+        if phrase.lower() in map(str.lower, about.get("misreadings", [])):
+            wrong.append(f"{phrase!r} is a known misreading of {target}")
+        elif phrase.lower() not in map(str.lower, about.get("names", [])):
+            unclear.append(f"{phrase!r} is not among the stated names of {target}")
+    return wrong, unclear
+
+
+def compare_numbers(claim, computed):
+    """Compare the stated numbers with the computed ones, within the tolerance of the claim."""
+    tolerance = claim["tolerance"]
+    rows, wrong, unknown = [], [], []
+    for key, stated in claim["result"].items():
+        limits = next((t for pattern, t in tolerance.items()
+                       if isinstance(t, dict) and fnmatch(key, pattern)), tolerance)
+        if key not in computed:
+            unknown.append(f"the result contains {key}, which the claim does not compute")
+            continue
+        allowed = limits.get("absolute", 0) + limits.get("relative", 0) * abs(stated)
+        agrees = bool(abs(computed[key] - stated) <= allowed)
+        rows.append({"number": key, "stated": stated, "computed": computed[key], "agrees": agrees})
+        if not agrees:
+            wrong.append(f"{key} is {stated:g} in the figure, but {computed[key]:.4g} from the data")
+    return rows, wrong, unknown
 
 
 def _contains(text, phrase):

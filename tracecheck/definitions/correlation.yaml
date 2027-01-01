@@ -1,0 +1,34 @@
+correlate:
+  version: 1
+  says: >
+    Pearson correlation of every pair of members of an axis, along the new axis pair. With "across", only the pairs
+    with one member of each of two kinds.
+  formula: |
+    def correlate(x, between, over="time", across=None):
+        known(between != over and has_axes(x, [between, over]), "correlate needs data with these two axes only")
+        require(size(x, between) > 1, "a single member has no pairs")
+        d = x - mean(x, over)
+        length = sqrt(sum(d * d, over))
+        require(length > 0, "a trace does not vary, so its correlation is not defined")
+        z = d / length
+        r = sum(z * rename(z, between, "other"), over)
+        n = positions(0, size(x, between), between)
+        pair = n < rename(n, between, "other")
+        if across is not None:
+            for kind in across:
+                known(len(across[kind]) == 2 and across[kind][0] != across[kind][1], "across needs two different kinds")
+                one = label(x, between, kind) == across[kind][0]
+                two = label(x, between, kind) == across[kind][1]
+                pair = pair & (one & rename(two, between, "other") | two & rename(one, between, "other"))
+        return mark(select(r, pair, "pair"), "correlate", zero_level=0)
+  examples:
+    - given: {x: {axes: [cell, time], values: [[1, 2, 3], [2, 4, 6], [1, 0, 1]]}, between: cell}
+      gives: [1, 0, 0]
+fisher_z:
+  version: 1
+  says: Inverse hyperbolic tangent of a correlation.
+  formula: |
+    def fisher_z(r):
+        require(has(r, "correlate"), "fisher_z is defined for correlations only")
+        return mark(log((1 + r) / (1 - r)) / 2, "fisher_z")
+  tested_in: tests/test_library.py
