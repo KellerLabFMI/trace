@@ -35,6 +35,10 @@ def test_the_genes_of_two_tables_are_matched_by_name():
         apply("in_order_of", x=y, over="gene", other=x)
 
 
+def test_missing_values_can_count_as_a_stated_value():
+    assert apply("missing_as", x=table([1, np.nan, 3]), value=0).values.tolist() == [1, 0, 3]
+
+
 def test_bins_agree_with_numpy():
     x = RANDOM.integers(0, 50, 500).astype(float)  # many equal values
     edges = np.quantile(x, np.arange(1, 10) / 10)

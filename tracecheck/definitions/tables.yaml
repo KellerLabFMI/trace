@@ -64,6 +64,24 @@ average_of:
   examples:
     - given: {tables: [2, 4, 9]}
       gives: 5
+total_of:
+  version: 1
+  says: The sum of several tables with the same members, e.g. the carriers among cases and among controls.
+  formula: |
+    def total_of(tables):
+        total = tables[0]
+        for i in range(len(tables) - 1):
+            total = total + tables[i + 1]
+        return total
+  examples:
+    - {given: {tables: [2, 4, 9]}, gives: 15}
+missing_as:
+  version: 1
+  says: Missing values are replaced by a stated value, e.g. 0 where a count is left out because nothing was found.
+  formula: |
+    def missing_as(x, value, unit="1"):
+        return choose(x == x, x, quantity(value, unit))
+  tested_in: tests/test_tables.py
 log_plus_one:
   version: 1
   says: The natural logarithm of 1 plus the value.
