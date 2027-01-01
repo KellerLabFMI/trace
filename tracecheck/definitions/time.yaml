@@ -24,6 +24,15 @@ keep:
         return mark(window(x, time_s), "keep", like=x)
   examples:
     - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 1}, time_s: [2, 4]}, gives: [7, 8]}
+keep_last:
+  version: 1
+  says: Only the last part of every recording is used from here on, e.g. the last of several blocks.
+  formula: |
+    def keep_last(x, duration_s: s):
+        end = start(x, "time") + size(x, "time") * step(x, "time")
+        return mark(window(x, [end - duration_s, end]), "keep", like=x)
+  examples:
+    - {given: {x: {axes: [time], values: [5, 6, 7, 8], rate_hz: 1}, duration_s: 2}, gives: [7, 8]}
 while:
   called: during
   version: 1
