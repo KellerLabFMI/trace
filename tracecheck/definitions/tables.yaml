@@ -82,6 +82,23 @@ missing_as:
     def missing_as(x, value, unit="1"):
         return choose(x == x, x, quantity(value, unit))
   tested_in: tests/test_tables.py
+is_below:
+  version: 1
+  says: 1 for every value below a limit, otherwise 0.
+  formula: |
+    def is_below(x, limit, unit="1"):
+        return choose(x < quantity(limit, unit), 1, 0)
+  examples:
+    - {given: {x: {axes: [gene], values: [1, 2, 3]}, limit: 2}, gives: [1, 0, 0]}
+number_of:
+  version: 1
+  says: The number of members of an axis with the value 1, e.g. how many genes fulfill a condition.
+  formula: |
+    def number_of(x, over):
+        require(largest(abs(x * (x - 1)), over) == 0, "number_of counts values of 0 and 1 only")
+        return sum(x, over)
+  examples:
+    - {given: {x: {axes: [gene], values: [1, 0, 1]}, over: gene}, gives: 2}
 log_plus_one:
   version: 1
   says: The natural logarithm of 1 plus the value.
