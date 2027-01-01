@@ -28,7 +28,8 @@ def context(running=None, at_most=0.5, margin_s=0.1, unit="cm/s", events=None):
                       "running": {"axes": ["time"], "unit": meaning("cm/s")},
                       "sound": {"axes": ["event"], "unit": meaning("s"), "measures": meaning("event times")}},
         "states": {"rest": {"trace": meaning("running"), "unit": meaning(unit),
-                            "absolute_at_most": meaning(at_most), "margin_s": meaning(margin_s)}}}
+                            "absolute_at_most": meaning(at_most), "margin_s": meaning(margin_s),
+                            "above": meaning(at_most)}}}
     values = {"running": (running, {}), "sound": (events, {"event": ["a", "b"]})}
     return Context(Meanings(description), values.get)
 
@@ -161,6 +162,24 @@ def test_align():
     assert apply("mean", y, over="time", window_s=[0, 0.1]).values[0, 0] == pytest.approx(x[0, 1000:1010].mean())
     with pytest.raises(Contradiction):
         apply("align", data(x), context(events=[0.2, 20.0]), to="sound", window_s=[-0.5, 1])
+
+
+def test_align_to_the_start_of_a_state():
+    x, trace = np.random.default_rng(2).normal(size=(2, 6000)), np.zeros(6000)
+    for first, last in ((0, 30), (40, 60), (950, 1000), (2000, 2300), (5950, 6000)):
+        trace[first:last] = 1 + first / 1000  # different levels are the same state
+    about = context(trace)
+    y = apply("align_to_start", data(x), about, state="rest", window_s=[-0.5, 1], complete=True)
+    assert y.axes == ["cell", "trial", "time"] and y.about["time"].start == -0.5
+    assert np.array_equal(y.values, np.stack([x[:, 900:1050], x[:, 1950:2100]], axis=1))
+    later = apply("keep", data(x), about, time_s=[20.5, 60])  # begins in the state
+    with pytest.raises(Contradiction):
+        apply("align_to_start", later, about, state="rest", window_s=[-0.5, 1], complete=True)
+    later = apply("keep", data(x), about, time_s=[19.5, 60])
+    assert np.array_equal(apply("align_to_start", later, about, state="rest", window_s=[-0.5, 1], complete=True).values,
+                          x[:, None, 1950:2100])
+    with pytest.raises(Contradiction):  # the windows of two starts are not inside the recording
+        apply("align_to_start", data(x), about, state="rest", window_s=[-0.5, 1])
 
 
 def test_correlate_across_two_parts():

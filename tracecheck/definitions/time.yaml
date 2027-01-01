@@ -65,6 +65,28 @@ align:
         t = positions(first, last, "time", first * step(x, "time"), step(x, "time"))
         return mark(pick(x, "time", center + t), "align", like=x)
   tested_in: tests/test_library.py
+align_to_start:
+  version: 1
+  says: >
+    A window around every start of a state, along the new axis trial. A trace defines the state: the samples at which
+    it is larger than a limit. Time 0 is the first sample of the state. Data that begin in the state (also after "keep")
+    have no start there. With "complete", only the starts with the whole window inside the recording are used.
+  needs: [axes.time.rate_hz, "states.{state}.trace", "states.{state}.unit", "states.{state}.above"]
+  formula: |
+    def align_to_start(x, state, window_s: s, complete=False):
+        trace = read(stated("states", state, "trace"))
+        if has(x, "keep"):
+            trace = window(trace, [start(x, "time"), start(x, "time") + size(x, "time") * step(x, "time")])
+        on = choose(trace > quantity(stated("states", state, "above"), stated("states", state, "unit")), 1, 0)
+        n = positions(0, size(x, "time"), "time", start(x, "time"), step(x, "time"))
+        first = nearest(window_s[0] / step(x, "time"))
+        last = nearest(window_s[1] / step(x, "time"))
+        begins = on - shift(on, "time", 1, 1) == 1
+        if complete:
+            begins = begins & (n + first >= 0) & (n + last <= size(x, "time"))
+        t = positions(first, last, "time", first * step(x, "time"), step(x, "time"))
+        return mark(pick(x, "time", rename(select(n, begins), "time", "trial") + t), "align", like=x)
+  tested_in: tests/test_library.py
 subtract_baseline:
   version: 1
   says: The mean over time, or over a window in time, is subtracted.
